@@ -15,38 +15,38 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "Orca with the Project Brain panel open on a storefront project: agents grouped into Waiting on you, Working and Idle."
+    "alt": "Project Brain: your project by state of work. The Threads panel shows a storefront project's threads grouped from Waiting on you to Idle."
   },
   "screenshots": [
     {
       "path": "assets/screenshots/01-threads.png",
-      "alt": "Threads tab: the project's workspaces grouped by what their agents are doing, with a button to start a coordinator.",
-      "caption": "Threads: every workspace of the project, grouped by what needs you."
+      "alt": "Threads panel: a progress bar, then sections from Waiting on you to Landing, one line per thread with branch, PR and state mark.",
+      "caption": "Every thread, sorted by what needs you."
     },
     {
-      "path": "assets/screenshots/02-context.png",
-      "alt": "Context tab: the project goal, the instructions file with its size, the switch that adds context to agents, and where the files live.",
-      "caption": "Context: goal, instructions and the switch that adds them to every agent."
+      "path": "assets/screenshots/02-details.png",
+      "alt": "An opened thread showing how long it has run, its two agents with their states, and Open workspace.",
+      "caption": "Open a thread to see every agent on it."
     },
     {
-      "path": "assets/screenshots/03-memory.png",
-      "alt": "Memory tab: a filterable list of six project memory notes such as api-conventions and release-process.",
-      "caption": "Memory: notes agents save and read through the projects MCP server."
+      "path": "assets/screenshots/03-context.png",
+      "alt": "Context tab: project goal, instructions size, the switch that adds context to agents, import and storage.",
+      "caption": "Goal and instructions for every agent."
     },
     {
-      "path": "assets/screenshots/04-memory-note.png",
-      "alt": "An open memory note, api-conventions, showing its description, update time and content.",
-      "caption": "Open a note to read or delete it."
+      "path": "assets/screenshots/04-memory.png",
+      "alt": "Memory tab: a filterable list of three notes, API conventions, Release process and Design tokens.",
+      "caption": "Notes agents save and read through MCP."
     },
     {
-      "path": "assets/screenshots/05-threads-light.png",
-      "alt": "The Threads tab in Orca's light theme.",
+      "path": "assets/screenshots/05-light.png",
+      "alt": "The Threads panel in Orca's dark and light themes side by side.",
       "caption": "Follows Orca's light and dark themes."
     },
     {
-      "path": "assets/screenshots/06-turn-on-light.png",
+      "path": "assets/screenshots/06-off.png",
       "alt": "A project with Project Brain off: one card explains what turning it on does, with a Turn on button.",
-      "caption": "Opt-in per project: nothing changes until you turn it on."
+      "caption": "Opt-in per project."
     }
   ],
   "engines": {

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/cover.png" width="860" alt="Orca with the Project Brain panel open, showing a project's workspaces grouped by what their agents are doing">
+  <img src="assets/cover.png" width="860" alt="Project Brain: your project by state of work, with the Threads panel grouped from Waiting on you to Idle">
 </p>
 
 ## Why use it
@@ -64,9 +64,9 @@
 
 | | |
 | --- | --- |
-| ![Threads tab in the full Orca window](assets/screenshots/01-threads.png) | ![Context tab](assets/screenshots/02-context.png) |
-| ![Memory tab](assets/screenshots/03-memory.png) | ![An open memory note](assets/screenshots/04-memory-note.png) |
-| ![Light theme](assets/screenshots/05-threads-light.png) | ![Turn on state](assets/screenshots/06-turn-on-light.png) |
+| ![Threads grouped by state](assets/screenshots/01-threads.png) | ![An opened thread with its agents](assets/screenshots/02-details.png) |
+| ![Context tab](assets/screenshots/03-context.png) | ![Memory tab](assets/screenshots/04-memory.png) |
+| ![Light and dark themes](assets/screenshots/05-light.png) | ![Opt-in per project](assets/screenshots/06-off.png) |
 
 </details>
 

@@ -383,10 +383,12 @@ function ProjectBot({ project }: { project: ProjectView }) {
 
 function ThreadsTab({ project }: { project: ProjectView }) {
   return (
-    <Stack gap="sm">
-      <ProjectBot project={project} />
-      <CoordinatorStarter project={project} />
+    <Stack gap="md">
       <OverviewTab />
+      <Stack gap="sm">
+        <ProjectBot project={project} />
+        <CoordinatorStarter project={project} />
+      </Stack>
     </Stack>
   )
 }

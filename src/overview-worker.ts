@@ -6,6 +6,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { createPullRequestSource, type BranchPullRequests, type PullRequestSource } from './github.ts'
 import {
   groupThreads,
+  repoFromUrl,
   type AgentInfo,
   type AgentState,
   type OverviewSnapshot,
@@ -74,6 +75,16 @@ type Shown = {
   rows: WorkspaceRow[]
   prs: BranchPullRequests
 }
+
+const firstRepo = (byBranch: BranchPullRequestMap | undefined): string | null => {
+  for (const pr of byBranch?.values() ?? []) {
+    const repo = repoFromUrl(pr.url)
+    if (repo) return repo
+  }
+  return null
+}
+
+type BranchPullRequestMap = Extract<BranchPullRequests, { kind: 'ok' }>['byBranch']
 
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
@@ -148,6 +159,7 @@ export const registerOverview = (
       kind: 'project',
       projectName: view.projectName,
       groups: groupThreads(inputs),
+      repo: firstRepo(byBranch),
       prStatus:
         view.prs.kind === 'ok' ? { kind: 'ok' } : { kind: 'unavailable', reason: view.prs.reason },
       updatedAt: now()
