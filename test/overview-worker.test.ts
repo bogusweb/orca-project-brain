@@ -19,7 +19,7 @@ const project = (enabled = true): ProjectState =>
 const openPr: PullRequestInfo = {
   number: 9,
   title: 'Overview',
-  url: 'u9',
+  url: 'https://github.com/acme/brain/pull/9',
   state: 'OPEN',
   isDraft: false,
   reviewDecision: '',
@@ -92,6 +92,7 @@ test('groups the focused project\'s local workspaces', async () => {
   const snapshot = await handlers.get('overview.get')!({})
   assert.equal(snapshot.kind, 'project')
   assert.equal(snapshot.projectName, 'Brain')
+  assert.equal(snapshot.repo, 'acme/brain')
   assert.equal(groupOf(snapshot, 'ws-a'), 'working')
   assert.equal(groupOf(snapshot, 'ws-b'), 'ready')
   assert.equal(groupOf(snapshot, 'ws-other'), undefined)
