@@ -316,8 +316,36 @@ function CoordinatorStarter({ project }: { project: ProjectView }) {
 }
 
 /** One Orca bot per project as its standing coordinator; the plugin writes its SOUL.md. */
+/** Shown once the project has its bot: who it is, a way in, and SOUL.md to write again. */
+function LinkedBot({ project, bot }: { project: ProjectView; bot: NonNullable<ProjectView['bot']> }) {
+  return (
+    <Collapsible title="Project bot" description={`${bot.name} coordinates ${project.name}`}>
+      <Stack gap="sm">
+        <Text size="sm" muted>
+          Its chat, Needs you, workers and schedules are in Orca. It reads this project's goal,
+          instructions and memory through project_context.
+        </Text>
+        <Row justify="between" align="center" gap="sm">
+          <Button variant="ghost" size="sm" icon="refresh" disabled={read(busy)} onPress={() => void prepareBot()}>
+            Write SOUL.md again
+          </Button>
+          <Button variant="solid" tone="accent" size="sm" icon="bot" onPress={() => void run(() => plugin.request('bot.open', { workspaceId: bot.workspaceId }))}>
+            Open bot
+          </Button>
+        </Row>
+        {read(botSetup) ? (
+          <Text size="xs" muted>
+            Ask the bot to read its SOUL.md again to pick up the change.
+          </Text>
+        ) : null}
+      </Stack>
+    </Collapsible>
+  )
+}
+
 function ProjectBot({ project }: { project: ProjectView }) {
   const setup = read(botSetup)
+  if (project.bot) return <LinkedBot project={project} bot={project.bot} />
   return (
     <Collapsible
       title="Project bot"
