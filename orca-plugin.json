@@ -20,7 +20,7 @@
   "screenshots": [
     {
       "path": "assets/screenshots/01-threads.png",
-      "alt": "Threads panel: a progress bar, then sections Waiting on you, Working, Ready for review and Landing, each thread on one line with branch, PR number and a state mark.",
+      "alt": "Threads panel: a progress bar, then sections from Waiting on you to Landing, one line per thread with branch, PR and state mark.",
       "caption": "Every thread, sorted by what needs you."
     },
     {
