@@ -114,5 +114,9 @@ export default defineCheck({
   threads: base,
   details: { ...base, persisted: { workspace: { 'overview.expanded': 'dark' } } },
   context: { ...base, persisted: { workspace: { 'projects.tab': 'context' } } },
+  memory: { ...base, persisted: { workspace: { 'projects.tab': 'memory' } } },
+  off: {
+    requests: { ...requests, 'project.state': { project: { ...project.project!, enabled: false } } }
+  },
   light: { ...base, theme: 'light' }
 })
