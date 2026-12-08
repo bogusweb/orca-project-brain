@@ -40,6 +40,10 @@
   <img src="docs/images/how-it-works.svg" width="860" alt="Diagram: the project home (goal, instructions, memory notes, files) feeds Project Brain, which prepends a project-context block to the first prompt of every agent; agents save notes back through the project_context MCP tool">
 </p>
 
+<p align="center">
+  <img src="docs/images/demo.gif" width="860" alt="Demo: the Projects panel in Orca switches from Threads to Context and Memory and opens the api-conventions note; then a Claude agent launched in the storefront project receives a project-context block with the goal, instructions and memory index in front of its first prompt and answers from it">
+</p>
+
 ## The panel
 
 <p align="center">
