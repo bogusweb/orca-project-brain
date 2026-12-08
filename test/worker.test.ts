@@ -234,3 +234,18 @@ test('turning on imports the one bundle for this project; the panel lists and im
   assert.equal(await readFile(paths.instructions, 'utf8'), 'Second rules.')
   assert.match((await requests.get('project.import')!({ id: 'gone' })).message, /no longer in the inbox/)
 })
+
+test('the project bot: refused while off, then SOUL.md in the project home and the steps', async () => {
+  const { requests, commands, paths, repo } = await setup()
+  await assert.rejects(requests.get('bot.prepare')!({}), /Turn Projects on/)
+  await requests.get('project.setEnabled')!({ enabled: true })
+  await requests.get('project.setGoal')!({ goal: 'Ship v1' })
+  const result = await requests.get('bot.prepare')!({})
+  assert.equal(result.soulPath, join(paths.dir, 'bot', 'SOUL.md'))
+  assert.equal(result.botName, 'Brain coordinator')
+  assert.equal(result.steps.length, 3)
+  const soul = await readFile(result.soulPath, 'utf8')
+  assert.match(soul, /^Coordinates the Brain project toward its goal: Ship v1/)
+  assert.ok(soul.includes(`"path": "${repo}"`))
+  assert.match(await commands.get('projects.bot')!(), /1\. In the sidebar's Bots section/)
+})

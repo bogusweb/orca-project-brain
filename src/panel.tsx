@@ -37,7 +37,7 @@ import {
 } from 'orca'
 import type { OrcaNode } from 'orca'
 import './protocol'
-import type { NoteSummary, PanelState, PendingImport, ProjectView } from './protocol'
+import type { BotSetup, NoteSummary, PanelState, PendingImport, ProjectView } from './protocol'
 import { OverviewTab, setupOverview } from './overview-panel'
 import { BUNDLE_PROMPT } from './import-prompt'
 
@@ -50,6 +50,7 @@ const openNote = atom<(NoteSummary & { content: string }) | null>(null)
 const noteFilter = atom('')
 const coordinatorTask = atom('')
 const busy = atom(false)
+const botSetup = atom<BotSetup | null>(null)
 const chosenImport = atom<string | null>(null)
 const tab = atom('projects.tab', 'threads', { persist: 'workspace' })
 
@@ -103,6 +104,13 @@ const startCoordinator = () =>
     return result
   })
 
+const prepareBot = () =>
+  run(async () => {
+    const result = await plugin.request('bot.prepare', {})
+    set(botSetup, result)
+    return result
+  })
+
 async function showNote(name: string): Promise<void> {
   try {
     set(openNote, await plugin.request('memory.read', { name }))
@@ -123,6 +131,7 @@ export function setup(ctx: PanelContext): void {
     plugin.on('project.changed', () => void load()),
     on('workspace.changed', () => {
       set(openNote, null)
+      set(botSetup, null)
       set(goalDraft, null)
       set(status, null)
       void load()
@@ -306,9 +315,48 @@ function CoordinatorStarter({ project }: { project: ProjectView }) {
   )
 }
 
+/** One Orca bot per project as its standing coordinator; the plugin writes its SOUL.md. */
+function ProjectBot({ project }: { project: ProjectView }) {
+  const setup = read(botSetup)
+  return (
+    <Collapsible
+      title="Project bot"
+      description="An Orca bot that coordinates this project, from chat, Slack, GitHub or a schedule"
+    >
+      <Stack gap="sm">
+        <Text size="sm" muted>
+          Orca runs the bot: its chat, Needs you, workers and schedules. Project Brain gives it
+          {` ${project.name}'s`} goal, instructions and memory.
+        </Text>
+        {setup ? (
+          <Stack gap="xs">
+            {setup.steps.map((step, index) => (
+              <Text key={step} size="sm">
+                {`${index + 1}. ${step}`}
+              </Text>
+            ))}
+            <CodeView
+              code={`Set yourself up from ${setup.soulPath}: make it your SOUL.md and follow it.`}
+              language="markdown"
+              label="First message to the bot"
+              wrap
+            />
+          </Stack>
+        ) : null}
+        <Row justify="end">
+          <Button variant="solid" tone="accent" size="sm" icon="bot" disabled={read(busy)} onPress={() => void prepareBot()}>
+            {setup ? 'Write SOUL.md again' : 'Set up'}
+          </Button>
+        </Row>
+      </Stack>
+    </Collapsible>
+  )
+}
+
 function ThreadsTab({ project }: { project: ProjectView }) {
   return (
     <Stack gap="sm">
+      <ProjectBot project={project} />
       <CoordinatorStarter project={project} />
       <OverviewTab />
     </Stack>

@@ -32,6 +32,9 @@ export type PendingImport = {
   config: boolean
 }
 
+/** What `bot.prepare` gives back: the SOUL.md it wrote and the steps left for the person. */
+export type BotSetup = { message: string; botName: string; soulPath: string; steps: string[] }
+
 export type PanelState = { project: ProjectView | null; reason?: string }
 
 declare module 'orca' {
@@ -43,6 +46,7 @@ declare module 'orca' {
     'memory.read': { input: { name: string }; output: NoteSummary & { content: string } }
     'memory.delete': { input: { name: string }; output: { message: string } }
     'coordinator.start': { input: { task?: string }; output: { message: string } }
+    'bot.prepare': { input: Record<string, never>; output: BotSetup }
     'project.import': { input: { id: string }; output: { message: string } }
   }
   // oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging needs an interface
