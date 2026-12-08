@@ -4,6 +4,7 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { GOAL_MAX_LENGTH, resolveConfig, type ResolvedConfig } from './config.ts'
 import {
@@ -22,6 +23,7 @@ import {
   readTextOrNull,
   updateLocalConfig
 } from './home.ts'
+import { describeImport, findBundles, importBundle, INBOX_FOLDER, type Bundle } from './import.ts'
 import { installServer } from './install.ts'
 import { rewriteLaunchPrompt } from './launch-prompt.ts'
 import { registerOverview } from './overview-worker.ts'
@@ -316,9 +318,15 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     if (typeof project === 'string') return project
     const paths = projectPaths(homeRoot, project.projectId)
     let created = false
-    if (enabled) created = (await ensureProjectHome(paths)).created
+    if (enabled) {
+      created = (await ensureProjectHome(paths)).created
+      await mkdir(join(homeRoot, INBOX_FOLDER), { recursive: true })
+    }
     await updateLocalConfig(paths, { enabled })
+    // Turning on picks up a bundle waiting in the inbox, so a moved project arrives whole.
+    const imported = enabled ? await importPending(project) : null
     await refresh()
+    if (imported) return `Projects is on in ${project.name}. ${imported}`
     const now = projects.get(project.projectId)
     if (now && now.config.enabled !== enabled && now.config.enabledBy === 'repository') {
       return `${project.name}: .orca/projects.json in the repository sets "enabled": ${now.config.enabled}, which wins over your local setting.`
@@ -327,6 +335,32 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     return enabled
       ? `Projects is on in ${project.name}.${where}`
       : `Projects is off in ${project.name}. Instructions and memory stay on disk.`
+  }
+
+  /**
+   * Turning on imports a bundle only when exactly one in the inbox names this project;
+   * with several, the person picks one in the panel.
+   */
+  const importPending = async (project: ProjectState): Promise<string | null> => {
+    const matching = (await findBundles(homeRoot, project)).filter((bundle) => bundle.matches)
+    if (matching.length !== 1) return null
+    return importChosen(project, matching[0]!)
+  }
+
+  const importChosen = async (project: ProjectState, bundle: Bundle): Promise<string> => {
+    const result = await importBundle(bundle, projectPaths(homeRoot, project.projectId), homeRoot)
+    orca.log(`imported bundle ${bundle.id} into ${project.name}`)
+    return describeImport(project.name, result)
+  }
+
+  const runImport = async (id: string): Promise<string> => {
+    const project = await activeProject()
+    if (typeof project === 'string') return project
+    const bundle = (await findBundles(homeRoot, project)).find((item) => item.id === id)
+    if (!bundle) return `“${id}” is no longer in the inbox.`
+    const message = await importChosen(project, bundle)
+    await refresh()
+    return message
   }
 
   const showInstructions = async (): Promise<string> => {
@@ -340,6 +374,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     const project = await activeProject()
     if (typeof project === 'string') return { project: null, reason: project }
     const paths = projectPaths(homeRoot, project.projectId)
+    const bundles = await findBundles(homeRoot, project).catch((): Bundle[] => [])
     const notes: NoteSummary[] = (await listNotes(paths.memoryDir)).map(
       (note: NoteSummary) => ({
         name: note.name,
@@ -358,7 +393,18 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
       instructionsPath: paths.instructions,
       instructionsLength: project.instructionsLength,
       coordinatorAgent: project.config.coordinator.agent ?? DEFAULT_COORDINATOR_AGENT,
-      notes
+      notes,
+      imports: bundles.map((bundle) => ({
+        id: bundle.id,
+        kind: bundle.kind,
+        matches: bundle.matches,
+        name: bundle.name,
+        notes: bundle.notes,
+        files: bundle.files,
+        instructions: bundle.hasInstructions,
+        config: bundle.hasConfig
+      })),
+      inboxPath: join(homeRoot, INBOX_FOLDER)
     }
     return { project: view }
   }
@@ -418,6 +464,10 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   }) as never)
   orca.panels?.handle?.('coordinator.start' as never, (async ({ task }: { task?: string }) => ({
     message: await startCoordinator(task)
+  })) as never)
+
+  orca.panels?.handle?.('project.import' as never, (async ({ id }: { id: string }) => ({
+    message: await runImport(String(id ?? ''))
   })) as never)
 
   orca.hooks.on('agent.prompt.before' as never, onPrompt as never)

@@ -14,6 +14,22 @@ export type ProjectView = {
   instructionsLength: number
   coordinatorAgent: string
   notes: NoteSummary[]
+  /** Bundles in ~/.orca-projects/inbox/, the ones for this project first. */
+  imports: PendingImport[]
+  inboxPath: string
+}
+
+export type PendingImport = {
+  /** File or folder name in the inbox; what `project.import` takes. */
+  id: string
+  kind: 'folder' | 'zip'
+  /** True when the bundle names this project. */
+  matches: boolean
+  name: string
+  notes: number
+  files: number
+  instructions: boolean
+  config: boolean
 }
 
 export type PanelState = { project: ProjectView | null; reason?: string }
@@ -27,6 +43,7 @@ declare module 'orca' {
     'memory.read': { input: { name: string }; output: NoteSummary & { content: string } }
     'memory.delete': { input: { name: string }; output: { message: string } }
     'coordinator.start': { input: { task?: string }; output: { message: string } }
+    'project.import': { input: { id: string }; output: { message: string } }
   }
   // oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging needs an interface
   interface PluginPanelEvents {

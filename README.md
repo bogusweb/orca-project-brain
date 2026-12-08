@@ -78,6 +78,56 @@
 5. Optional: press **Start a coordinator** in **Threads** to let one agent plan and hand out the
    work. This needs orchestration turned on in Settings → Experimental.
 
+## Move a project in
+
+Bring a project's brain from Claude Projects (or anywhere else) as a **bundle**: a `.zip` or a
+folder with the same files as a project home plus a `bundle.json`:
+
+```
+bundle.json          {"version": 1, "repository": "owner/repo", "name": "My project"}
+project.json         optional: goal and other settings, merged over yours
+INSTRUCTIONS.md      optional: replaces the instructions
+memory/<name>.md     optional: notes, same format as the plugin's own
+files/...            optional: materials
+```
+
+1. Put it in `~/.orca-projects/inbox/` (outside every repository, so it is never committed).
+2. Open the project in Orca. The Projects panel lists every bundle in the inbox, the ones whose
+   `repository` (matched against the checkout's git remotes) or `path` names this project first.
+3. Pick one and press **Import**. Turning a project on imports its bundle by itself when exactly
+   one bundle names it.
+
+Importing backs the current project home up to `~/.orca-projects/backups/`, copies the files in,
+rebuilds the memory index and moves the bundle to `inbox/imported/`.
+
+<details>
+<summary>Prompt to make a bundle with Claude</summary>
+
+Paste it into the Claude project you want to move (it is also in **Context → Import a project brain**):
+
+```text
+Export everything you know about this project as a Project Brain bundle for Orca.
+
+Create a zip file named <project>-brain.zip with this layout:
+
+- bundle.json: {"version": 1, "repository": "<owner>/<repo>", "name": "<project name>"}
+  ("repository" is the GitHub repository of the code; use "path": "~/path/to/checkout" instead if there is none.)
+- project.json: {"goal": "<the project's goal in one sentence, at most 280 characters>"}
+- INSTRUCTIONS.md: the standing rules every agent must follow in this project, at most 16,000 characters: conventions, preferences, what is already approved, how to communicate and in which language.
+- memory/<short-name>.md: one note per subject (decisions, architecture, status, open questions, people's preferences). Lowercase names with hyphens, at most 200 notes. Each note starts with:
+  ---
+  title: <at most 64 characters>
+  description: <one sentence on when to read it, at most 150 characters>
+  updated: <ISO 8601 date>
+  ---
+  followed by the content, at most 8 KB.
+- files/: longer material worth keeping whole, as Markdown: specs, plans, issue lists, and a dated summary of the conversation history with its decisions and open items.
+
+Include the project's memory, knowledge files and documents. Leave out secrets, tokens and passwords. Give me the zip to download.
+```
+
+</details>
+
 ## What it does
 
 - **Project instructions.** `INSTRUCTIONS.md` (up to 16 000 characters) and the goal go in front
@@ -159,6 +209,8 @@ The project home is outside the repository, so an agent never commits memory by 
     memory/MEMORY.md     memory index (generated)
     memory/<name>.md     one note each
     files/               materials and thread results
+  inbox/                 bundles waiting to be imported (.zip or folders)
+  backups/               the project home as it was before each import
   bin/server.mjs         the MCP server, copied here by the plugin
 ```
 
