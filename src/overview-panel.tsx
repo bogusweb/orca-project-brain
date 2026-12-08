@@ -208,16 +208,14 @@ function ThreadDetails({ thread }: { thread: Thread }) {
             <Text size="xs" muted weight="medium">
               PULL REQUEST
             </Text>
-            <Link href={thread.pr.url}>
-              <Text size="xs" tone="accent">{`#${thread.pr.number} ${thread.pr.title}`}</Text>
-            </Link>
+            <Text size="xs" tone="accent">
+              <Link href={thread.pr.url}>{`#${thread.pr.number} ${thread.pr.title}`}</Link>
+            </Text>
           </>
         ) : null}
-        <Link onPress={() => openWorkspace(thread.workspaceId)}>
-          <Text size="xs" tone="accent">
-            Open workspace
-          </Text>
-        </Link>
+        <Text size="xs">
+          <Link onPress={() => openWorkspace(thread.workspaceId)}>Open workspace</Link>
+        </Text>
       </Box>
     </Box>
   )
@@ -235,11 +233,9 @@ function ThreadRow({ thread }: { thread: Thread }) {
         <Box width={16} shrink={false} />
         <Dot tone={tone} />
         <Box shrink minWidth={0} maxWidth="60%">
-          <Link onPress={() => toggle(thread.workspaceId)}>
-            <Text size="sm" truncate>
-              {thread.name}
-            </Text>
-          </Link>
+          <Text size="sm" truncate>
+            <Link onPress={() => toggle(thread.workspaceId)}>{thread.name}</Link>
+          </Text>
         </Box>
         <Box grow minWidth={0}>
           <Text size="xs" muted truncate>
@@ -307,11 +303,9 @@ function GroupSection({
           onPress={() => toggleGroup(group.id, !open)}
         />
         <Square tone={GROUP_TONES[group.id]} />
-        <Link onPress={() => toggleGroup(group.id, !open)}>
-          <Text size="sm" weight="semibold">
-            {group.label}
-          </Text>
-        </Link>
+        <Text size="sm" weight="semibold">
+          <Link onPress={() => toggleGroup(group.id, !open)}>{group.label}</Link>
+        </Text>
         <Box grow>
           <Text size="xs" muted>
             {`${count} ${count === 1 ? 'thread' : 'threads'}`}
