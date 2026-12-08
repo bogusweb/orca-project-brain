@@ -109,6 +109,8 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
    * workspace clears this.
    */
   const missedWorkspaces = new Set<string>()
+  /** Folders outside every project already logged once, to tell where a bot's home shows up. */
+  const loggedOutside = new Set<string>()
   /** A coordinator launch this worker asked for, so its launch hook adds the model flags. */
   let pendingCoordinator: { workspaceId: string; agent: string; config: ResolvedConfig } | undefined
 
@@ -189,6 +191,12 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
         goal: state.config.goal
       })
     }
+    for (const row of workspaces) {
+      if (!row.projectId && isLocalWorkspace(row) && !next.byWorkspaceId(row.id) && !loggedOutside.has(row.id)) {
+        loggedOutside.add(row.id)
+        orca.log(`workspace outside projects: ${row.id} (${row.kind}) ${row.path}`)
+      }
+    }
     registry = next
     await mkdir(homeRoot, { recursive: true })
     await saveRegistry(homeRoot, next)
@@ -243,6 +251,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     await refresh()
     const found = projectForWorkspace(workspaceId)
     if (found) missedWorkspaces.delete(workspaceId)
+    else orca.log(`no project for the focused workspace ${workspaceId}`)
     return found
   }
 
