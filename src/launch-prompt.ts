@@ -9,8 +9,14 @@
 /** One POSIX-quoted argument as Orca writes it, at the very end of the command. */
 const TRAILING_ARG = /(?:'[^']*'|"'"|"\\\\")+$/
 
-/** Flags after which Orca puts the prompt (argv separator, Gemini-style interactive prompt). */
-const PROMPT_LEADERS = [' -- ', ' --prompt-interactive ', ' --prompt ', ' -i ']
+/**
+ * Flags after which Orca puts the prompt (argv separator, Gemini-style interactive prompt), bare
+ * or quoted: Orca 1.4.299 quotes every argument, as in `claude '--permission-mode' 'auto' '--' '…'`.
+ */
+const PROMPT_LEADERS = ['--', '--prompt-interactive', '--prompt', '-i'].flatMap((flag) => [
+  ` ${flag} `,
+  ` '${flag}' `
+])
 
 export const quotePosix = (value: string): string => {
   if (!value) return "''"

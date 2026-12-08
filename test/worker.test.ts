@@ -188,3 +188,19 @@ test('a launch prompt in the command gets the block; ids may be repoId::path or 
   launch('other::/nowhere', 't-found', 'claude')
   assert.match((await prompt('t-found')).prompt, /Say BANAN/)
 })
+
+test('a launch prompt that only mentions the tag still gets the block, once', async () => {
+  const { commands, hooks, prompt, paths, repo } = await setup()
+  await commands.get('projects.enable')!()
+  await writeFile(paths.instructions, '# Project instructions\n\nSay BANAN first.')
+  await commands.get('projects.enable')!()
+  const decided = hooks.get('agent.launch.before')!(
+    { agent: 'claude', workspaceId: `repo-1::${repo}-feat`, terminalId: 't-q', command: `claude '--permission-mode' 'auto' '--' ${quotePosix('Do you see <project-context>?')}`, env: {} },
+    (e: unknown) => e
+  )
+  const sent = readLaunchPrompt(decided.command)!.prompt
+  assert.ok(sent.startsWith(BLOCK_OPEN), sent)
+  assert.equal(sent.match(/Project instructions/g)?.length, 1, 'the file heading is not repeated')
+  assert.ok(sent.endsWith('Do you see <project-context>?'))
+  assert.equal((await prompt('t-q', 'again')).prompt, 'again')
+})

@@ -34,7 +34,10 @@ export const buildProjectBlock = (input: BlockInput): string | null => {
 
   if (input.goal) sections.push(`Project goal: ${input.goal}`)
 
-  const instructions = input.inject.instructions ? stripComments(input.instructions ?? '') : ''
+  // The file's own top heading would repeat the section's.
+  const instructions = input.inject.instructions
+    ? stripComments(input.instructions ?? '').replace(/^#\s+Project instructions\s*\n*/i, '').trim()
+    : ''
   if (instructions) {
     sections.push(
       `## Project instructions\n\n${truncate(
@@ -45,7 +48,12 @@ export const buildProjectBlock = (input: BlockInput): string | null => {
     )
   }
 
-  const memoryIndex = input.inject.memoryIndex ? (input.memoryIndex ?? '').trim() : ''
+  const memoryIndex = input.inject.memoryIndex
+    ? (input.memoryIndex ?? '')
+        .replace(/^#\s+Project memory\s*/i, '')
+        .replace(/^_No notes yet\._$/m, '')
+        .trim()
+    : ''
   if (memoryIndex) {
     sections.push(
       `## Project memory (index)\n\n${truncate(

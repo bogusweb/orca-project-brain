@@ -7,7 +7,6 @@ import {
   Collapsible,
   EmptyState,
   IconButton,
-  Link,
   List,
   ListItem,
   on,
@@ -75,19 +74,16 @@ export function setupOverview(ctx: PanelContext): void {
 }
 
 function ThreadItem({ thread }: { thread: Thread }) {
+  // A pressable ListItem may hold no controls (a Link inside it makes Orca refuse the whole
+  // panel), so the pull request is part of the description and opens with the workspace.
+  const pr = thread.pr ? `#${thread.pr.number} ${thread.pr.title}` : null
   return (
     <ListItem
       title={thread.name}
-      description={thread.summary}
+      description={pr ? `${thread.summary} · ${pr}` : thread.summary}
       icon={GROUP_ICONS[thread.group]}
       onPress={() => openWorkspace(thread.workspaceId)}
-    >
-      {thread.pr ? (
-        <Text size="xs" muted>
-          <Link href={thread.pr.url}>{`#${thread.pr.number} ${thread.pr.title}`}</Link>
-        </Text>
-      ) : null}
-    </ListItem>
+    />
   )
 }
 

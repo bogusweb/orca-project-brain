@@ -1,12 +1,17 @@
-// The "Projects" panel: the focused workspace's project, its switch and goal, its memory notes,
-// and the coordinator. Everything comes from the worker through src/protocol.ts.
+// The "Projects" panel: the focused workspace's project at a glance, its threads, its context
+// (goal, instructions, switch), its memory notes, and the coordinator. Everything comes from the
+// worker through src/protocol.ts. Layout follows Orca's own sidebars: one compact header, three
+// short tabs that fit a 340 px sidebar, quiet bordered sections, one accent action per view.
 import {
   atom,
   Badge,
+  Box,
   Button,
   Callout,
+  Code,
+  Collapsible,
   EmptyState,
-  Heading,
+  IconButton,
   Input,
   KeyValue,
   List,
@@ -14,10 +19,12 @@ import {
   Markdown,
   on,
   plugin,
+  Progress,
   read,
+  RelativeTime,
   Row,
   set,
-  Spinner,
+  Skeleton,
   Stack,
   Switch,
   Tab,
@@ -27,20 +34,24 @@ import {
   type PanelContext
 } from 'orca'
 import './protocol'
-import type { NoteSummary, PanelState } from './protocol'
+import type { NoteSummary, PanelState, ProjectView } from './protocol'
 import { OverviewTab, setupOverview } from './overview-panel'
+
+const INSTRUCTIONS_LIMIT = 16_000
 
 const state = atom<PanelState | null>(null)
 const status = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
 const goalDraft = atom<string | null>(null)
 const openNote = atom<(NoteSummary & { content: string }) | null>(null)
+const noteFilter = atom('')
 const coordinatorTask = atom('')
 const busy = atom(false)
+const tab = atom('projects.tab', 'threads', { persist: 'workspace' })
 
 const ENABLED_BY = {
-  repository: '.orca/projects.json',
-  local: 'your project.json',
-  default: 'plugin default'
+  repository: 'Set by .orca/projects.json in the repository.',
+  local: 'Set on this computer.',
+  default: 'Plugin default, in Settings → Plugins.'
 } as const
 
 async function load(): Promise<void> {
@@ -101,169 +112,293 @@ export function setup(ctx: PanelContext): void {
     on('workspace.changed', () => {
       set(openNote, null)
       set(goalDraft, null)
+      set(status, null)
       void load()
     })
   )
-  void load()
   setupOverview(ctx)
+  void load()
 }
 
-function ProjectTab() {
-  const project = read(state)?.project
-  if (!project) return null
-  const draft = read(goalDraft)
+/** A quiet bordered group with a small caption, like Orca's settings groups. */
+function Section({ title, aside, children }: { title: string; aside?: unknown; children?: unknown }) {
   return (
-    <Stack gap="md">
-      <Switch
-        label="Enable in this project"
-        checked={project.enabled}
-        disabled={read(busy)}
-        onChange={(checked) => void toggle(checked)}
-      />
-      <Text muted size="xs">
-        Decided by {ENABLED_BY[project.enabledBy]}.
+    <Box border radius="md" padding="sm" gap="sm">
+      <Row justify="between" align="center">
+        <Text size="xs" weight="semibold" muted>
+          {title}
+        </Text>
+        {aside ?? null}
+      </Row>
+      {children}
+    </Box>
+  )
+}
+
+function Header({ project }: { project: ProjectView }) {
+  return (
+    <Row justify="between" align="center" gap="sm">
+      <Stack gap="none">
+        <Text weight="semibold" truncate>
+          {project.name}
+        </Text>
+        <Text size="xs" muted truncate>
+          {project.goal || 'No goal yet'}
+        </Text>
+      </Stack>
+      <Badge tone={project.enabled ? 'success' : 'neutral'}>{project.enabled ? 'Active' : 'Off'}</Badge>
+    </Row>
+  )
+}
+
+function StatusLine() {
+  const message = read(status)
+  if (!message) return null
+  return (
+    <Callout tone={message.tone} icon={message.tone === 'success' ? 'check' : 'error'}>
+      <Row justify="between" align="center" gap="xs">
+        <Text size="sm">{message.text}</Text>
+        <IconButton icon="close" label="Dismiss" size="xs" variant="ghost" onPress={() => set(status, null)} />
+      </Row>
+    </Callout>
+  )
+}
+
+/** Shown in place of the tabs while the project is off: one clear way in. */
+function TurnOn({ project }: { project: ProjectView }) {
+  return (
+    <Box border radius="md" padding="md" gap="sm" background="muted">
+      <Text weight="semibold">Give every agent this project's context</Text>
+      <Text size="sm" muted>
+        A goal, instructions and shared memory, added to each agent Orca starts in {project.name}.
+        Nothing changes until you turn it on.
       </Text>
-      <Input
-        label="Project goal"
-        placeholder="One sentence every agent reads first"
-        value={draft ?? project.goal}
-        maxLength={280}
-        onChange={(value) => set(goalDraft, value)}
-        onSubmit={() => void saveGoal()}
-      />
-      {draft !== null && draft !== project.goal ? (
-        <Row justify="end">
-          <Button size="sm" onPress={() => void saveGoal()} disabled={read(busy)}>
-            Save goal
+      <Row justify="start">
+        <Button variant="solid" tone="accent" icon="play" disabled={read(busy)} onPress={() => void toggle(true)}>
+          Turn on
+        </Button>
+      </Row>
+      <Text size="xs" muted>
+        {ENABLED_BY[project.enabledBy]}
+      </Text>
+    </Box>
+  )
+}
+
+function CoordinatorStarter({ project }: { project: ProjectView }) {
+  return (
+    <Collapsible
+      title="Start a coordinator"
+      description={`${project.coordinatorAgent} plans the work and hands tasks to workers`}
+    >
+      <Stack gap="sm">
+        <Textarea
+          label="First request"
+          labelHidden
+          placeholder="What should the team do? Leave empty to just start."
+          rows={3}
+          value={read(coordinatorTask)}
+          onChange={(value) => set(coordinatorTask, value)}
+          onSubmit={() => void startCoordinator()}
+        />
+        <Row justify="between" align="center" gap="sm">
+          <Text size="xs" muted>
+            Needs orchestration (Settings → Experimental).
+          </Text>
+          <Button variant="solid" tone="accent" size="sm" icon="play" disabled={read(busy)} onPress={() => void startCoordinator()}>
+            Start
           </Button>
         </Row>
-      ) : null}
-      <KeyValue
-        items={[
-          { label: 'Instructions', value: `${project.instructionsLength} / 16000 characters` },
-          { label: 'File', value: project.instructionsPath },
-          { label: 'Memory notes', value: String(project.notes.length) },
-          { label: 'Home', value: project.homePath }
-        ]}
-      />
+      </Stack>
+    </Collapsible>
+  )
+}
+
+function ThreadsTab({ project }: { project: ProjectView }) {
+  return (
+    <Stack gap="sm">
+      <CoordinatorStarter project={project} />
+      <OverviewTab />
     </Stack>
   )
 }
 
-function MemoryTab() {
-  const project = read(state)?.project
-  if (!project) return null
-  const note = read(openNote)
-  if (note) {
-    return (
-      <Stack gap="sm">
-        <Row justify="between">
-          <Button variant="ghost" size="sm" icon="collapse" onPress={() => set(openNote, null)}>
-            All notes
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            tone="danger"
-            icon="delete"
-            disabled={read(busy)}
-            onPress={() => void deleteNote(note.name)}
-          >
-            Delete
-          </Button>
+function ContextTab({ project }: { project: ProjectView }) {
+  const draft = read(goalDraft)
+  const dirty = draft !== null && draft !== project.goal
+  const used = Math.min(100, Math.round((project.instructionsLength / INSTRUCTIONS_LIMIT) * 100))
+  return (
+    <Stack gap="sm">
+      <Section title="Goal">
+        <Row gap="xs" align="center">
+          <Box grow>
+            <Input
+              label="Project goal"
+              labelHidden
+              placeholder="One sentence every agent reads first"
+              value={draft ?? project.goal}
+              maxLength={280}
+              onChange={(value) => set(goalDraft, value)}
+              onSubmit={() => void saveGoal()}
+            />
+          </Box>
+          <IconButton
+            icon="check"
+            label="Save goal"
+            variant={dirty ? 'solid' : 'ghost'}
+            tone={dirty ? 'accent' : 'neutral'}
+            disabled={!dirty || read(busy)}
+            onPress={() => void saveGoal()}
+          />
         </Row>
-        <Heading level={3}>{note.title}</Heading>
-        <Text muted size="sm">
+      </Section>
+
+      <Section
+        title="Instructions"
+        aside={
+          <Text size="xs" muted>
+            {`${project.instructionsLength.toLocaleString('en')} / 16,000`}
+          </Text>
+        }
+      >
+        <Progress label="Instructions used" labelHidden value={used} />
+        <Text size="xs" muted>
+          Edit <Code>INSTRUCTIONS.md</Code>; every agent gets it with its first prompt.
+        </Text>
+        <KeyValue items={[{ label: 'File', value: project.instructionsPath, code: true }]} />
+      </Section>
+
+      <Section title="Context for agents">
+        <Switch
+          label="Add to agents in this project"
+          checked={project.enabled}
+          disabled={read(busy)}
+          onChange={(checked) => void toggle(checked)}
+        />
+        <Text size="xs" muted>
+          {ENABLED_BY[project.enabledBy]}
+        </Text>
+      </Section>
+
+      <Section title="Storage">
+        <KeyValue
+          items={[
+            { label: 'Home', value: project.homePath, code: true },
+            { label: 'Notes', value: `${project.notes.length} / 200` }
+          ]}
+        />
+      </Section>
+    </Stack>
+  )
+}
+
+function NoteView({ note }: { note: NoteSummary & { content: string } }) {
+  const updated = Date.parse(note.updated)
+  return (
+    <Stack gap="sm">
+      <Row justify="between" align="center">
+        <Button variant="ghost" size="sm" icon="collapse" onPress={() => set(openNote, null)}>
+          All notes
+        </Button>
+        <IconButton
+          icon="delete"
+          label="Delete note"
+          tone="danger"
+          variant="ghost"
+          size="sm"
+          disabled={read(busy)}
+          onPress={() => void deleteNote(note.name)}
+        />
+      </Row>
+      <Box border radius="md" padding="sm" gap="xs">
+        <Text weight="semibold">{note.title}</Text>
+        <Text size="xs" muted>
           {note.description}
         </Text>
-        <Markdown content={note.content} />
-      </Stack>
-    )
-  }
+        {Number.isFinite(updated) ? (
+          <Text size="xs" muted>
+            Updated <RelativeTime at={updated} />
+          </Text>
+        ) : null}
+      </Box>
+      <Markdown content={note.content} />
+    </Stack>
+  )
+}
+
+function MemoryTab({ project }: { project: ProjectView }) {
+  const note = read(openNote)
+  if (note) return <NoteView note={note} />
   if (project.notes.length === 0) {
     return (
       <EmptyState
         icon="book"
-        title="No notes yet"
-        description="Agents save notes with the project_context tool; they show up here."
+        title="No memory yet"
+        description="Agents save what a later session needs with the project_context tool. Notes show up here."
       />
     )
   }
+  const filter = read(noteFilter).trim().toLowerCase()
+  const shown = filter
+    ? project.notes.filter((item) => `${item.title} ${item.description}`.toLowerCase().includes(filter))
+    : project.notes
   return (
-    <List label="Memory notes">
-      {project.notes.map((item) => (
-        <ListItem
-          key={item.name}
-          title={item.title}
-          description={item.description}
-          icon="file-text"
-          onPress={() => void showNote(item.name)}
-        />
-      ))}
-    </List>
-  )
-}
-
-function CoordinatorTab() {
-  const project = read(state)?.project
-  if (!project) return null
-  return (
-    <Stack gap="md">
-      <Text size="sm">
-        Starts a {project.coordinatorAgent} coordinator in this workspace with the project context. It
-        hands tasks to Orca workers, each in its own worktree. Needs orchestration (Settings →
-        Experimental).
-      </Text>
-      <Textarea
-        label="First request (optional)"
-        rows={3}
-        value={read(coordinatorTask)}
-        onChange={(value) => set(coordinatorTask, value)}
+    <Stack gap="sm">
+      <Input
+        label="Filter notes"
+        labelHidden
+        type="search"
+        placeholder={`Filter ${project.notes.length} notes`}
+        value={read(noteFilter)}
+        onChange={(value) => set(noteFilter, value)}
       />
-      <Row justify="end">
-        <Button
-          icon="play"
-          disabled={!project.enabled || read(busy)}
-          tooltip={project.enabled ? undefined : 'Turn Projects on first'}
-          onPress={() => void startCoordinator()}
-        >
-          Start coordinator
-        </Button>
-      </Row>
+      {shown.length === 0 ? (
+        <Text size="sm" muted>
+          {`No note matches “${read(noteFilter)}”.`}
+        </Text>
+      ) : (
+        <List label="Memory notes">
+          {shown.map((item) => (
+            <ListItem
+              key={item.name}
+              title={item.title}
+              description={item.description}
+              icon="file-text"
+              onPress={() => void showNote(item.name)}
+            />
+          ))}
+        </List>
+      )}
     </Stack>
   )
 }
 
 export default function Panel() {
   const current = read(state)
-  const message = read(status)
-  if (current === null) return <Spinner label="Loading project" />
+  if (current === null) return <Skeleton lines={4} label="Loading project" />
   if (!current.project) {
-    return <EmptyState icon="folder" title="No project" description={current.reason} />
+    return <EmptyState icon="folder" title="No project here" description={current.reason} />
   }
+  const project = current.project
   return (
     <Stack gap="md">
-      <Row justify="between">
-        <Heading>{current.project.name}</Heading>
-        <Badge tone={current.project.enabled ? 'success' : 'neutral'}>
-          {current.project.enabled ? 'On' : 'Off'}
-        </Badge>
-      </Row>
-      {message ? <Callout tone={message.tone}>{message.text}</Callout> : null}
-      <Tabs label="Project sections" defaultValue="overview">
-        <Tab value="overview" label="Overview" icon="layers">
-          <OverviewTab />
-        </Tab>
-        <Tab value="project" label="Project" icon="settings">
-          <ProjectTab />
-        </Tab>
-        <Tab value="memory" label="Memory" icon="book">
-          <MemoryTab />
-        </Tab>
-        <Tab value="coordinator" label="Lead" icon="agent">
-          <CoordinatorTab />
-        </Tab>
-      </Tabs>
+      <Header project={project} />
+      <StatusLine />
+      {project.enabled ? (
+        <Tabs label="Project sections" value={read(tab)} onChange={(value) => set(tab, value)}>
+          <Tab value="threads" label="Threads">
+            <ThreadsTab project={project} />
+          </Tab>
+          <Tab value="context" label="Context">
+            <ContextTab project={project} />
+          </Tab>
+          <Tab value="memory" label="Memory">
+            <MemoryTab project={project} />
+          </Tab>
+        </Tabs>
+      ) : (
+        <TurnOn project={project} />
+      )}
     </Stack>
   )
 }

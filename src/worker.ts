@@ -246,8 +246,10 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     const project = workspaceId ? projectForWorkspace(workspaceId) : undefined
     if (!project?.config.enabled || !project.block) return pass()
     injectedTerminals.add(event.terminalId)
+    const prompt = prependBlock(event.prompt, project.block)
+    if (prompt === event.prompt) return pass()
     orca.log(`added the ${project.name} context to a prompt (${event.inputKind})`)
-    const changed = { ...event, prompt: prependBlock(event.prompt, project.block) }
+    const changed = { ...event, prompt }
     return next ? next(changed) : changed
   }
 
@@ -269,16 +271,19 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
 
     const project = workspaceId ? projectForWorkspace(workspaceId) : undefined
     if (project?.config.enabled && project.block) {
-      const withBlock = rewriteLaunchPrompt(command, (prompt) => prependBlock(prompt, project.block))
+      let carriesBlock = false
+      const withBlock = rewriteLaunchPrompt(command, (prompt) => {
+        // A prompt that starts with the block already has it (the coordinator's own prompt);
+        // one that only mentions the tag does not.
+        carriesBlock = true
+        return prompt.startsWith(BLOCK_OPEN) ? prompt : `${project.block}\n\n${prompt}`
+      })
       if (withBlock !== command) {
         orca.log(`added the ${project.name} context to the ${event.agent} launch prompt`)
         command = withBlock
       }
-      // The launch prompt carries the block (or the coordinator prompt already did): later
-      // prompts in this terminal pass unchanged.
-      if (event.terminalId && command.includes(BLOCK_OPEN)) {
-        injectedTerminals.add(event.terminalId)
-      }
+      // The launch prompt carries the block: later prompts in this terminal pass unchanged.
+      if (event.terminalId && carriesBlock) injectedTerminals.add(event.terminalId)
     }
 
     if (command === event.command) return next ? next(event) : undefined
