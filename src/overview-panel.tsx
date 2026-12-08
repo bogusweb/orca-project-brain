@@ -1,14 +1,12 @@
-// The Threads view: the focused project's workspaces as a timeline, grouped into Waiting on you /
-// Working / Ready for review / Landing / Idle / Resolved. A strip on top shows how far the project
-// is and what its agents do now; each thread shows its repo and branch, its agents and its pull
-// request, and opens into details. The worker sends a new snapshot whenever an agent changes state.
+// The Threads view: the focused project's workspaces in sections Waiting on you / Working /
+// Ready for review / Landing / Idle / Resolved, each a coloured square, a count and its share of
+// all threads, then one compact line per thread (state dot, name, branch, pull request, state mark).
+// A thin segmented bar on top shows progress. A thread opens into its agents and pull request.
 // The Projects panel mounts `OverviewTab` and calls `setupOverview` from its own `setup`.
 import {
   atom,
   Box,
-  Button,
   Callout,
-  Collapsible,
   EmptyState,
   IconButton,
   Input,
@@ -18,6 +16,7 @@ import {
   read,
   RelativeTime,
   Row,
+  Separator,
   set,
   Skeleton,
   Stack,
@@ -35,7 +34,6 @@ import {
   type AgentState,
   type GroupId,
   type OverviewSnapshot,
-  type PullRequestInfo,
   type Thread
 } from './overview'
 
@@ -44,6 +42,8 @@ const loading = atom(false)
 const failure = atom<string | null>(null)
 const query = atom('')
 const expanded = atom<string | null>(null)
+/** Groups the person folded or unfolded, kept per workspace. */
+const folded = atom<Partial<Record<GroupId, boolean>>>('overview.groups', {}, { persist: 'workspace' })
 
 /** Groups that start folded: they hold what needs nobody right now. */
 const FOLDED: ReadonlySet<GroupId> = new Set(['resolved'])
@@ -95,47 +95,27 @@ export function setupOverview(ctx: PanelContext): void {
   void load()
 }
 
-/** A small round mark in a tone: the state of a thread, an agent or a group. */
-function Dot({ tone }: { tone: Tone }) {
-  return <Box width={8} height={8} radius="full" background={tone} border={tone} shrink={false} />
+/** A small round mark in a tone: the state of a thread or an agent. */
+function Dot({ tone, size = 8 }: { tone: Tone; size?: number }) {
+  return <Box width={size} height={size} radius="full" background={tone} border={tone} shrink={false} />
 }
 
-/** A pill with one short label, like the repo and branch tags in Orca's own lists. */
-function Chip({ children, tone }: { children?: OrcaNode; tone?: Tone }) {
-  return (
-    <Box border={tone ?? true} radius="full" paddingX="sm" shrink={false}>
-      <Text size="xs" tone={tone} muted={!tone} truncate>
-        {children}
-      </Text>
-    </Box>
-  )
+/** The coloured square in front of a group's name. */
+function Square({ tone }: { tone: Tone }) {
+  return <Box width={9} height={9} radius="sm" background={tone} border={tone} shrink={false} />
 }
 
-const prWord = (pr: PullRequestInfo): string => {
-  if (pr.state === 'MERGED') return 'merged'
-  if (pr.state === 'CLOSED') return 'closed'
-  if (pr.isDraft) return 'draft'
-  if (pr.autoMerge) return 'auto-merge'
-  if (pr.reviewDecision === 'APPROVED') return 'approved'
-  if (pr.reviewDecision === 'CHANGES_REQUESTED') return 'changes'
-  return 'open'
-}
-
-const prTone = (pr: PullRequestInfo): Tone => {
-  if (pr.state === 'MERGED') return 'accent'
-  if (pr.state === 'CLOSED') return 'neutral'
-  if (pr.reviewDecision === 'CHANGES_REQUESTED') return 'warning'
-  return pr.isDraft ? 'neutral' : 'success'
-}
-
-function PullRequestChip({ pr }: { pr: PullRequestInfo }) {
-  return (
-    <Box border={prTone(pr)} radius="full" paddingX="sm" shrink={false}>
-      <Link href={pr.url}>
-        <Text size="xs" tone={prTone(pr)}>{`#${pr.number} ${prWord(pr)}`}</Text>
-      </Link>
-    </Box>
-  )
+/** One character at the end of a row: ! needs you, ● running, R ready, A auto-merge, D draft, M merged. */
+export const stateMark = (thread: Thread): string => {
+  if (thread.group === 'waiting') return '!'
+  if (thread.group === 'working') return '●'
+  const pr = thread.pr
+  if (!pr) return ''
+  if (pr.state === 'MERGED') return 'M'
+  if (pr.state === 'CLOSED') return 'C'
+  if (pr.isDraft) return 'D'
+  if (pr.autoMerge || pr.reviewDecision === 'APPROVED') return 'A'
+  return 'R'
 }
 
 const agentName = (agent: AgentInfo): string => agent.agent || 'agent'
@@ -146,85 +126,74 @@ const leadAgent = (thread: Thread): AgentInfo | undefined =>
   thread.agents.find((agent) => agent.state === 'working') ??
   thread.agents[0]
 
-/** Progress across all threads, one coloured segment per group, and who is at work now. */
+const toggleGroup = (id: GroupId, open: boolean): void =>
+  set(folded, { ...read(folded), [id]: open })
+
+/** A thin bar, one coloured segment per group, under how many threads are resolved. */
 function ProgressStrip({ current }: { current: Extract<OverviewSnapshot, { kind: 'project' }> }) {
   const progress = summarizeProgress(current.groups)
   if (progress.total === 0) return null
-  const live = [
-    progress.waitingAgents ? `${progress.waitingAgents} waiting on you` : null,
-    progress.workingAgents
-      ? `${progress.workingAgents} ${progress.workingAgents === 1 ? 'agent' : 'agents'} working`
-      : null
-  ].filter(Boolean)
   return (
     <Stack gap="xs">
       <Row justify="between" align="center" gap="sm">
         <Text size="xs" muted>
-          {`${progress.resolved} of ${progress.total} resolved · ${progress.percent}%`}
+          {`${progress.resolved} of ${progress.total} resolved`}
         </Text>
         <Row gap="sm" align="center">
-          {progress.segments.map((segment) => (
-            <Row key={segment.id} gap="xs" align="center">
-              <Dot tone={GROUP_TONES[segment.id]} />
-              <Text size="xs" muted>
-                {segment.count}
-              </Text>
-            </Row>
-          ))}
+          {progress.waitingAgents ? (
+            <Text size="xs" tone="warning">{`${progress.waitingAgents} needs you`}</Text>
+          ) : null}
+          {progress.workingAgents ? (
+            <Text size="xs" tone="accent">{`${progress.workingAgents} running`}</Text>
+          ) : null}
         </Row>
       </Row>
-      <Box direction="row" gap="xs" height={4}>
+      <Box direction="row" gap="xs" height={6}>
         {progress.segments.map((segment) => (
           <Box
             key={segment.id}
             width={`${segment.share}%`}
-            height={4}
-            radius="full"
+            height={6}
+            radius="sm"
             background={GROUP_TONES[segment.id]}
             border={GROUP_TONES[segment.id]}
           />
         ))}
       </Box>
-      <Row gap="xs" align="center">
-        <Dot tone={live.length ? (progress.waitingAgents ? 'warning' : 'accent') : 'neutral'} />
-        <Text size="xs" muted truncate>
-          {[live.length ? live.join(' · ') : 'No agent at work', current.repo ?? current.projectName].join(' · ')}
-        </Text>
-      </Row>
     </Stack>
   )
 }
 
-/** Opened under a thread: when it ran, every agent with its state, and the ways out. */
+/** Opened under a thread, indented on a line: when it ran, its agents, its pull request. */
 function ThreadDetails({ thread }: { thread: Thread }) {
   return (
-    <Box border radius="md" padding="sm" gap="sm" background="card">
-      {thread.startedAt ? (
-        <Text size="xs" muted>
-          Running for <RelativeTime at={thread.startedAt} format="duration" />
-        </Text>
-      ) : thread.activeAt ? (
-        <Text size="xs" muted>
-          Last active <RelativeTime at={thread.activeAt} />
-        </Text>
-      ) : null}
-      <Stack gap="xs">
-        <Text size="xs" weight="semibold" muted>
-          {thread.agents.length === 1 ? 'AGENT' : `AGENTS · ${thread.agents.length}`}
+    <Box direction="row" gap="sm">
+      <Box width={16} shrink={false} />
+      <Box width={1} background="neutral" border shrink={false} />
+      <Box grow minWidth={0} gap="xs" paddingY="xs">
+        {thread.startedAt ? (
+          <Text size="xs" muted>
+            Running for <RelativeTime at={thread.startedAt} format="duration" />
+          </Text>
+        ) : thread.activeAt ? (
+          <Text size="xs" muted>
+            Last active <RelativeTime at={thread.activeAt} />
+          </Text>
+        ) : null}
+        <Text size="xs" muted weight="medium">
+          AGENTS
         </Text>
         {thread.agents.length === 0 ? (
-          <Text size="sm" muted>
+          <Text size="xs" muted>
             No agent in this workspace now.
           </Text>
         ) : (
           thread.agents.map((agent) => (
             <Row key={agent.key} gap="xs" align="center">
-              <Dot tone={AGENT_TONES[agent.state]} />
-              <Text size="sm" weight="medium">
-                {agentName(agent)}
-              </Text>
+              <Dot tone={AGENT_TONES[agent.state]} size={6} />
+              <Text size="xs">{agentName(agent)}</Text>
               <Box grow minWidth={0}>
-                <Text size="sm" muted truncate>
+                <Text size="xs" muted truncate>
                   {agent.title ?? ''}
                 </Text>
               </Box>
@@ -234,80 +203,134 @@ function ThreadDetails({ thread }: { thread: Thread }) {
             </Row>
           ))
         )}
-      </Stack>
-      {thread.pr ? (
-        <Stack gap="xs">
-          <Text size="xs" weight="semibold" muted>
-            PULL REQUEST
+        {thread.pr ? (
+          <>
+            <Text size="xs" muted weight="medium">
+              PULL REQUEST
+            </Text>
+            <Link href={thread.pr.url}>
+              <Text size="xs" tone="accent">{`#${thread.pr.number} ${thread.pr.title}`}</Text>
+            </Link>
+          </>
+        ) : null}
+        <Link onPress={() => openWorkspace(thread.workspaceId)}>
+          <Text size="xs" tone="accent">
+            Open workspace
           </Text>
-          <Link href={thread.pr.url}>
-            <Text size="sm">{`#${thread.pr.number} ${thread.pr.title}`}</Text>
-          </Link>
-        </Stack>
-      ) : null}
-      <Row justify="start">
-        <Button size="sm" variant="outline" icon="open-external" onPress={() => openWorkspace(thread.workspaceId)}>
-          Open workspace
-        </Button>
-      </Row>
+        </Link>
+      </Box>
     </Box>
   )
 }
 
-/** One thread on the timeline: when, a state dot on the rail, then title, tags and summary. */
-function ThreadRow({ thread, repo, last }: { thread: Thread; repo: string | null; last: boolean }) {
+/** One thread on one line: state dot, name, branch, pull request and a state mark. */
+function ThreadRow({ thread }: { thread: Thread }) {
   const open = read(expanded) === thread.workspaceId
   const lead = leadAgent(thread)
   const tone = GROUP_TONES[thread.group]
+  const active = thread.group === 'waiting' || thread.group === 'working'
   return (
-    <Box direction="row" gap="sm" align="stretch">
-      <Box width={30} shrink={false} paddingY="none">
-        <Text size="xs" muted>
-          {thread.activeAt ? <RelativeTime at={thread.activeAt} format="duration" /> : '–'}
-        </Text>
-      </Box>
-      <Box width={8} shrink={false} align="center" gap="xs" paddingY="xs">
+    <Stack gap="none">
+      <Row gap="sm" align="center">
+        <Box width={16} shrink={false} />
         <Dot tone={tone} />
-        {last ? null : <Box width={1} grow background="neutral" border />}
-      </Box>
-      <Box grow minWidth={0} gap="xs" paddingY="none" margin="none">
-        <Row justify="between" align="center" gap="xs">
-          <Box grow minWidth={0}>
-            <Link onPress={() => toggle(thread.workspaceId)}>
-              <Text weight="semibold" truncate>
-                {thread.name}
-              </Text>
-            </Link>
-          </Box>
-          <IconButton
-            icon={open ? 'collapse' : 'expand'}
-            label={open ? 'Hide details' : 'Show details'}
-            size="xs"
-            variant="ghost"
-            onPress={() => toggle(thread.workspaceId)}
-          />
-        </Row>
-        <Row gap="xs" wrap>
-          {repo ? <Chip>{repo}</Chip> : null}
-          {thread.branch ? <Chip>{thread.branch}</Chip> : null}
-          {thread.pr ? <PullRequestChip pr={thread.pr} /> : null}
-        </Row>
-        <Row gap="xs" align="center">
+        <Box shrink minWidth={0} maxWidth="60%">
+          <Link onPress={() => toggle(thread.workspaceId)}>
+            <Text size="sm" truncate>
+              {thread.name}
+            </Text>
+          </Link>
+        </Box>
+        <Box grow minWidth={0}>
+          <Text size="xs" muted truncate>
+            {thread.branch ?? ''}
+          </Text>
+        </Box>
+        {thread.pr ? (
+          <Text size="xs" muted>
+            {`#${thread.pr.number}`}
+          </Text>
+        ) : thread.activeAt && !active ? (
+          <Text size="xs" muted>
+            <RelativeTime at={thread.activeAt} format="duration" />
+          </Text>
+        ) : null}
+        <Box width={12} shrink={false}>
+          <Text size="xs" tone={tone === 'neutral' ? undefined : tone} muted={tone === 'neutral'}>
+            {stateMark(thread)}
+          </Text>
+        </Box>
+      </Row>
+      {active && lead && !open ? (
+        <Row gap="sm">
+          <Box width={34} shrink={false} />
           <Box grow minWidth={0}>
             <Text size="xs" muted truncate>
-              {lead ? `${agentName(lead)} · ${thread.summary}` : thread.summary}
+              {`${agentName(lead)} · ${lead.title ?? thread.summary}`}
+              {thread.activeAt ? (
+                <>
+                  {' · '}
+                  <RelativeTime at={thread.activeAt} format="duration" />
+                </>
+              ) : null}
             </Text>
           </Box>
-          {lead && lead.state !== 'done' ? (
-            <Text size="xs" tone={AGENT_TONES[lead.state]}>
-              {STATE_WORDS[lead.state]}
-            </Text>
-          ) : null}
         </Row>
-        {open ? <ThreadDetails thread={thread} /> : null}
-        {last ? null : <Box height={6} />}
-      </Box>
-    </Box>
+      ) : null}
+      {open ? <ThreadDetails thread={thread} /> : null}
+    </Stack>
+  )
+}
+
+/** A group: chevron, coloured square, name, count and its share, then its threads. */
+function GroupSection({
+  group,
+  share,
+  forceOpen
+}: {
+  group: { id: GroupId; label: string; threads: Thread[] }
+  share: number | null
+  forceOpen: boolean
+}) {
+  const stored = read(folded)[group.id]
+  const open = forceOpen || (stored ?? !FOLDED.has(group.id))
+  const count = group.threads.length
+  return (
+    <Stack gap="xs">
+      <Separator />
+      <Row gap="xs" align="center">
+        <IconButton
+          icon={open ? 'collapse' : 'expand'}
+          label={open ? `Fold ${group.label}` : `Unfold ${group.label}`}
+          size="xs"
+          variant="ghost"
+          onPress={() => toggleGroup(group.id, !open)}
+        />
+        <Square tone={GROUP_TONES[group.id]} />
+        <Link onPress={() => toggleGroup(group.id, !open)}>
+          <Text size="sm" weight="semibold">
+            {group.label}
+          </Text>
+        </Link>
+        <Box grow>
+          <Text size="xs" muted>
+            {`${count} ${count === 1 ? 'thread' : 'threads'}`}
+          </Text>
+        </Box>
+        {share !== null ? (
+          <Text size="xs" muted>
+            {`${share}%`}
+          </Text>
+        ) : null}
+      </Row>
+      {open ? (
+        <Stack gap="xs">
+          {group.threads.map((thread) => (
+            <ThreadRow key={thread.workspaceId} thread={thread} />
+          ))}
+        </Stack>
+      ) : null}
+    </Stack>
   )
 }
 
@@ -335,6 +358,7 @@ export function OverviewTab() {
   const search = read(query)
   const all = current.groups.filter((group) => group.threads.length > 0)
   const groups = filterThreads(all, search).filter((group) => group.threads.length > 0)
+  const shares = new Map(summarizeProgress(current.groups).segments.map((segment) => [segment.id, segment.share]))
   return (
     <Stack gap="md">
       <ProgressStrip current={current} />
@@ -381,26 +405,17 @@ export function OverviewTab() {
         </Text>
       ) : (
         groups.map((group) => (
-          <Collapsible
+          <GroupSection
             key={group.id}
-            title={`${group.label} · ${group.threads.length}`}
-            defaultOpen={search.trim() !== '' || !FOLDED.has(group.id)}
-          >
-            <Stack gap="none">
-              {group.threads.map((thread, index) => (
-                <ThreadRow
-                  key={thread.workspaceId}
-                  thread={thread}
-                  repo={current.repo}
-                  last={index === group.threads.length - 1}
-                />
-              ))}
-            </Stack>
-          </Collapsible>
+            group={group}
+            share={search.trim() ? null : (shares.get(group.id) ?? null)}
+            forceOpen={search.trim() !== ''}
+          />
         ))
       )}
+      <Separator />
       <Text size="xs" muted>
-        Updated <RelativeTime at={current.updatedAt} />
+        Updated <RelativeTime at={current.updatedAt} /> · R ready · A auto-merge · D draft · M merged
       </Text>
     </Stack>
   )
