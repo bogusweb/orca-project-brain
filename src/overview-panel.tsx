@@ -165,6 +165,7 @@ function ProgressStrip({ current }: { current: Extract<OverviewSnapshot, { kind:
             height={4}
             radius="full"
             background={GROUP_TONES[segment.id]}
+            border={GROUP_TONES[segment.id]}
           />
         ))}
       </Box>
@@ -245,7 +246,7 @@ function ThreadRow({ thread }: { thread: Thread }) {
             <Link onPress={() => toggle(thread.workspaceId)}>{thread.name}</Link>
           </Text>
         </Box>
-        <Box shrink minWidth={0} maxWidth="38%">
+        <Box shrink minWidth={0} maxWidth="30%">
           <Text size="xs" muted truncate>
             {thread.branch ?? ''}
           </Text>
@@ -424,7 +425,7 @@ export function OverviewTab() {
         Updated <RelativeTime at={current.updatedAt} />
       </Text>
       <Text size="xs" muted>
-        ! needs you · ● running · R ready · A landing · D draft · M merged
+        ! you · ● running · R ready · A landing · D draft · M merged
       </Text>
     </Stack>
   )
