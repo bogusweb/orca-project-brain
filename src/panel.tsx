@@ -33,6 +33,7 @@ import {
   Textarea,
   type PanelContext
 } from 'orca'
+import type { OrcaNode } from 'orca'
 import './protocol'
 import type { NoteSummary, PanelState, ProjectView } from './protocol'
 import { OverviewTab, setupOverview } from './overview-panel'
@@ -120,8 +121,12 @@ export function setup(ctx: PanelContext): void {
   void load()
 }
 
+/** Home folder as ~, so paths stay short and do not show the user name. */
+const shortPath = (path: string): string =>
+  path.replace(/^(?:\/Users|\/home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, '~')
+
 /** A quiet bordered group with a small caption, like Orca's settings groups. */
-function Section({ title, aside, children }: { title: string; aside?: unknown; children?: unknown }) {
+function Section({ title, aside, children }: { title: string; aside?: OrcaNode; children?: OrcaNode }) {
   return (
     <Box border radius="md" padding="sm" gap="sm">
       <Row justify="between" align="center">
@@ -265,7 +270,7 @@ function ContextTab({ project }: { project: ProjectView }) {
         <Text size="xs" muted>
           Edit <Code>INSTRUCTIONS.md</Code>; every agent gets it with its first prompt.
         </Text>
-        <KeyValue items={[{ label: 'File', value: project.instructionsPath, code: true }]} />
+        <KeyValue items={[{ label: 'File', value: shortPath(project.instructionsPath), code: true }]} />
       </Section>
 
       <Section title="Context for agents">
@@ -283,7 +288,7 @@ function ContextTab({ project }: { project: ProjectView }) {
       <Section title="Storage">
         <KeyValue
           items={[
-            { label: 'Home', value: project.homePath, code: true },
+            { label: 'Home', value: shortPath(project.homePath), code: true },
             { label: 'Notes', value: `${project.notes.length} / 200` }
           ]}
         />

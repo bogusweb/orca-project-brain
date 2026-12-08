@@ -133,9 +133,9 @@ export function OverviewTab() {
         </Callout>
       ) : null}
       {current.prStatus.kind === 'unavailable' ? (
-        <Callout tone="warning" icon="warning">
-          <Text>{current.prStatus.reason}</Text>
-        </Callout>
+        <Text size="xs" muted>
+          {current.prStatus.reason}
+        </Text>
       ) : null}
       {groups.length === 0 ? (
         <EmptyState
