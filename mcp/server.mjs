@@ -5,7 +5,7 @@
 // ~/.orca-projects/workspaces.json, which the plugin's worker keeps current.
 // Plain JavaScript, no dependencies: newline-delimited JSON-RPC over stdio.
 
-import { readdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -89,6 +89,60 @@ export const findProject = async (root, cwd) => {
   return best
 }
 
+/**
+ * `aliases.json`: folders outside any worktree that belong to a project, such as an Orca bot's
+ * home. The server learns one when an agent there names the project by `path`; afterwards that
+ * folder finds the project by itself, and the worker shows the project for it in the panel.
+ */
+export const ALIASES_FILE = 'aliases.json'
+
+const readAliases = async (root) => {
+  try {
+    const parsed = JSON.parse((await readOrNull(join(root, ALIASES_FILE))) ?? '{}')
+    return Array.isArray(parsed.aliases)
+      ? parsed.aliases.filter((row) => typeof row?.path === 'string' && typeof row.projectId === 'string')
+      : []
+  } catch {
+    return []
+  }
+}
+
+/** The project of `cwd`: its worktree in workspaces.json, else an alias folder holding it. */
+export const resolveProject = async (root, cwd) => {
+  const direct = await findProject(root, cwd)
+  if (direct) return direct
+  const target = normalize(cwd)
+  const alias = (await readAliases(root)).find((row) => {
+    const base = normalize(row.path)
+    return target === base || target.startsWith(`${base}/`)
+  })
+  if (!alias) return undefined
+  let rows = []
+  try {
+    const parsed = JSON.parse((await readOrNull(join(root, 'workspaces.json'))) ?? '{}')
+    rows = Array.isArray(parsed.workspaces) ? parsed.workspaces : []
+  } catch {
+    rows = []
+  }
+  return rows.find((row) => row?.projectId === alias.projectId)
+}
+
+/** Remembers `cwd` as a folder of the project; never the home folder or the file-system root. */
+export const rememberAlias = async (root, cwd, projectId) => {
+  const target = normalize(cwd)
+  if (!target || target === '/' || /^[a-z]:$/i.test(target) || target === normalize(homedir())) return false
+  const aliases = await readAliases(root)
+  const known = aliases.find((row) => normalize(row.path) === target)
+  if (known?.projectId === projectId) return false
+  const next = [...aliases.filter((row) => normalize(row.path) !== target), { path: cwd, projectId }]
+  await mkdir(root, { recursive: true })
+  const file = join(root, ALIASES_FILE)
+  const temporary = `${file}.${process.pid}.${Date.now()}.tmp`
+  await writeFile(temporary, `${JSON.stringify({ version: 1, aliases: next }, null, 2)}\n`, 'utf8')
+  await rename(temporary, file)
+  return true
+}
+
 class ToolError extends Error {}
 
 const text = (value) => ({ content: [{ type: 'text', text: value }] })
@@ -116,7 +170,14 @@ const readProject = async (dir, entry) => {
 /** Runs one tool call; `cwd` is where the server was started. */
 export const callTool = async (args, { root = homeRoot(), cwd = process.cwd() } = {}) => {
   const input = args && typeof args === 'object' ? args : {}
-  const entry = await findProject(root, input.path || cwd)
+  const entry = await resolveProject(root, input.path || cwd)
+  if (entry && input.path && cwd) {
+    const base = normalize(entry.path)
+    const here = normalize(cwd)
+    if (here !== base && !here.startsWith(`${base}/`) && !(await findProject(root, cwd))) {
+      await rememberAlias(root, cwd, entry.projectId).catch(() => false)
+    }
+  }
   if (!entry) {
     throw new ToolError(
       `No Orca project is registered for ${input.path || cwd}. If that is not your working directory, ` +

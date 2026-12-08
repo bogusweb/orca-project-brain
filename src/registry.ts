@@ -117,3 +117,33 @@ export const isLocalWorkspace = (row: { hostId: string | null; path: string }): 
   const lower = row.path.toLowerCase().replace(/\\/g, '/')
   return !(lower.startsWith('//wsl.localhost/') || lower.startsWith('//wsl$/'))
 }
+
+/**
+ * `aliases.json`, written by the MCP server: folders outside every worktree that belong to a
+ * project, such as the home of the project's Orca bot.
+ */
+export const ALIASES_FILE_NAME = 'aliases.json'
+
+export type ProjectAliases = { projectFor(path: string): string | undefined }
+
+export const parseAliases = (text: string | null): ProjectAliases => {
+  let rows: { path: string; projectId: string }[] = []
+  try {
+    const parsed = JSON.parse(text ?? '{}') as { aliases?: unknown }
+    rows = (Array.isArray(parsed.aliases) ? parsed.aliases : []).filter(
+      (row): row is { path: string; projectId: string } =>
+        typeof row?.path === 'string' && typeof row.projectId === 'string'
+    )
+  } catch {
+    rows = []
+  }
+  return {
+    projectFor(path: string) {
+      const target = normalize(path)
+      return rows.find((row) => isInside(target, normalize(row.path)))?.projectId
+    }
+  }
+}
+
+export const loadAliases = async (homeRoot: string): Promise<ProjectAliases> =>
+  parseAliases(await readTextOrNull(join(homeRoot, ALIASES_FILE_NAME)))

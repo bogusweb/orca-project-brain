@@ -30,7 +30,13 @@ import { rewriteLaunchPrompt } from './launch-prompt.ts'
 import { registerOverview } from './overview-worker.ts'
 import { BLOCK_OPEN, buildProjectBlock, prependBlock } from './prompt.ts'
 import type { BotSetup, NoteSummary, PanelState, ProjectView } from './protocol.ts'
-import { isLocalWorkspace, loadRegistry, saveRegistry, type WorkspaceRegistry } from './registry.ts'
+import {
+  isLocalWorkspace,
+  loadAliases,
+  loadRegistry,
+  saveRegistry,
+  type WorkspaceRegistry
+} from './registry.ts'
 // @ts-ignore -- plain JavaScript shared with the MCP server
 import { deleteNote, listNotes, readNote } from '../mcp/memory.mjs'
 
@@ -78,6 +84,7 @@ export type WorkerOptions = {
 export type ProjectsWorker = {
   refresh(): Promise<void>
   projectForWorkspace(workspaceId: string): ProjectState | undefined
+  lookUpProject(workspaceId: string): Promise<ProjectState | undefined>
   /** The project home folder, for other parts of the plugin. */
   homeRoot: string
   dispose(): void
@@ -96,6 +103,12 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   let watcher: FSWatcher | undefined
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   let refreshing: Promise<void> = Promise.resolve()
+  /**
+   * Workspaces a lookup already refreshed for without finding a project. A refresh tells the
+   * panel to load again, so refreshing on every miss would loop; a change on disk or a new
+   * workspace clears this.
+   */
+  const missedWorkspaces = new Set<string>()
   /** A coordinator launch this worker asked for, so its launch hook adds the model flags. */
   let pendingCoordinator: { workspaceId: string; agent: string; config: ResolvedConfig } | undefined
 
@@ -150,6 +163,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
       enableByDefault()
     ])
     const next = registry ?? (await loadRegistry(homeRoot))
+    const aliases = await loadAliases(homeRoot)
     const localProjects = projectRows.filter((row) => isLocalWorkspace(row))
     const states = await Promise.all(localProjects.map((row) => loadProject(row, byDefault)))
     const byOrcaId = new Map(localProjects.map((row, index) => [row.id, states[index]!]))
@@ -158,8 +172,13 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     for (const state of states) projects.set(state.projectId, state)
 
     for (const row of workspaces) {
-      const state = row.projectId ? byOrcaId.get(row.projectId) : undefined
-      if (!state || !isLocalWorkspace(row)) continue
+      if (!isLocalWorkspace(row)) continue
+      // A folder outside the project's worktrees that the MCP server learned belongs to it,
+      // such as the home of the project's bot.
+      const state =
+        (row.projectId ? byOrcaId.get(row.projectId) : undefined) ??
+        projects.get(aliases.projectFor(row.path) ?? '')
+      if (!state) continue
       next.upsert({
         path: row.path,
         projectId: state.projectId,
@@ -192,6 +211,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   }
 
   const scheduleRefresh = (): void => {
+    missedWorkspaces.clear()
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS)
   }
@@ -213,6 +233,17 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     const resolved = resolveWorkspaceId(workspaceId)
     const entry = resolved ? registry?.byWorkspaceId(resolved) : undefined
     return entry ? projects.get(entry.projectId) : undefined
+  }
+
+  /** The project of a workspace, refreshing once for one we have not seen yet. */
+  const lookUpProject = async (workspaceId: string): Promise<ProjectState | undefined> => {
+    const known = projectForWorkspace(workspaceId)
+    if (known || missedWorkspaces.has(workspaceId)) return known
+    missedWorkspaces.add(workspaceId)
+    await refresh()
+    const found = projectForWorkspace(workspaceId)
+    if (found) missedWorkspaces.delete(workspaceId)
+    return found
   }
 
   /** Finds the workspace of a terminal Orca did not tell us about at launch. */
@@ -299,11 +330,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   > => {
     const context = await call<{ workspaceId?: string } | null>('workspace.readContext')
     if (!context?.workspaceId) return 'Open a workspace of a local project first.'
-    let project = projectForWorkspace(context.workspaceId)
-    if (!project) {
-      await refresh()
-      project = projectForWorkspace(context.workspaceId)
-    }
+    const project = await lookUpProject(context.workspaceId)
     return project
       ? { workspaceId: context.workspaceId, project }
       : 'This workspace is not in a local project, so Projects cannot serve it yet.'
@@ -521,7 +548,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     return typeof result === 'string' ? result : `${result.message}\n${result.steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}`
   })
   orca.settings?.onDidChange?.(() => scheduleRefresh())
-  const overview = registerOverview(orca, { projectForWorkspace, refresh })
+  const overview = registerOverview(orca, { projectForWorkspace, lookUpProject })
 
   if (options.installServer !== false) {
     void installServer(homeRoot).catch((error: unknown) =>
@@ -545,6 +572,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   return {
     refresh,
     projectForWorkspace,
+    lookUpProject,
     homeRoot,
     dispose() {
       clearTimeout(refreshTimer)
