@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 // @ts-ignore -- plain JavaScript module
@@ -82,4 +82,20 @@ test('the manifest command starts the installed server over stdio', async () => 
   })
   child.kill()
   assert.equal(JSON.parse(answer).result.tools[0].name, 'project_context')
+})
+
+test('a folder that names the project by path finds it alone afterwards (a bot home)', async () => {
+  const root = await setup()
+  const before = await callTool(root, { action: 'read' }, '/bots/coordinator')
+  assert.equal(before.result.isError, true)
+  const named = await callTool(root, { action: 'read', path: '/w/repo' }, '/bots/coordinator')
+  assert.equal(named.result.isError, undefined)
+  const after = await callTool(root, { action: 'read' }, '/bots/coordinator/sub')
+  assert.equal(after.result.isError, undefined)
+  assert.match(after.result.content[0].text, /# Project: Brain/)
+  const aliases = JSON.parse(await readFile(join(root, 'aliases.json'), 'utf8'))
+  assert.deepEqual(aliases.aliases, [{ path: '/bots/coordinator', projectId: 'proj-1' }])
+  // Inside the worktree itself, or from the home folder, nothing is remembered.
+  await callTool(root, { action: 'read', path: '/w/repo' }, homedir())
+  assert.equal(JSON.parse(await readFile(join(root, 'aliases.json'), 'utf8')).aliases.length, 1)
 })

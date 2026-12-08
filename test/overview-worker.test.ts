@@ -78,7 +78,7 @@ const setup = (options: { enabled?: boolean; refuseIncludeStatus?: boolean } = {
   }
   const service = registerOverview(
     orca as any,
-    { projectForWorkspace: () => project(options.enabled ?? true), refresh: async () => undefined },
+    { projectForWorkspace: () => project(options.enabled ?? true), lookUpProject: async () => project(options.enabled ?? true) },
     { pullRequests, now: () => 42 }
   )
   return { service, handlers, events, posts, calls, prReads: () => prReads }

@@ -52,7 +52,8 @@ export type AgentStatusEvent = {
 
 export type OverviewDeps = {
   projectForWorkspace(workspaceId: string): ProjectState | undefined
-  refresh(): Promise<void>
+  /** As projectForWorkspace, refreshing once for a workspace not seen yet. */
+  lookUpProject(workspaceId: string): Promise<ProjectState | undefined>
 }
 
 export type OverviewOptions = {
@@ -160,11 +161,7 @@ export const registerOverview = (
       return { kind: 'no-workspace', message: 'Open a workspace to see its project.' }
     }
     const workspaceId = context.workspaceId
-    let project = deps.projectForWorkspace(workspaceId)
-    if (!project) {
-      await deps.refresh()
-      project = deps.projectForWorkspace(workspaceId)
-    }
+    const project = await deps.lookUpProject(workspaceId)
     if (!project) {
       shown = undefined
       return {

@@ -24,7 +24,8 @@ const fakeOrca = (options: { repo: string; settings?: Record<string, unknown>; f
     'workspace.list': {
       workspaces: [
         { id: 'ws-1', kind: 'worktree', name: 'feat', projectId: 'orca-p1', path: `${options.repo}-feat`, branch: 'feat', hostId: 'local' },
-        { id: 'ws-ssh', kind: 'worktree', name: 'remote', projectId: 'orca-p1', path: '/srv/x', branch: 'x', hostId: 'ssh:box' }
+        { id: 'ws-ssh', kind: 'worktree', name: 'remote', projectId: 'orca-p1', path: '/srv/x', branch: 'x', hostId: 'ssh:box' },
+        { id: 'ws-bot', kind: 'folder', name: 'coordinator', projectId: null, path: `${options.repo}-bot`, hostId: 'local' }
       ],
       truncated: false
     },
@@ -63,12 +64,12 @@ const fakeOrca = (options: { repo: string; settings?: Record<string, unknown>; f
   return { orca: orca as any, hooks, events, commands, calls, prompt, requests, launches }
 }
 
-const setup = async (settings?: Record<string, unknown>) => {
+const setup = async (settings?: Record<string, unknown>, focused?: string) => {
   const root = await mkdtemp(join(tmpdir(), 'pb-w-'))
   const repo = join(root, 'repo')
   const home = join(root, 'home')
   await mkdir(repo, { recursive: true })
-  const fake = fakeOrca({ repo, settings })
+  const fake = fakeOrca({ repo, settings, focused })
   const worker = createWorker(fake.orca, { homeRoot: home, watchFiles: false, installServer: false })
   await worker.refresh()
   const paths = projectPaths(home, projectIdFor({ id: 'orca-p1', name: 'Brain' }))
@@ -248,4 +249,26 @@ test('the project bot: refused while off, then SOUL.md in the project home and t
   assert.match(soul, /^Coordinates the Brain project toward its goal: Ship v1/)
   assert.ok(soul.includes(`"path": "${repo}"`))
   assert.match(await commands.get('projects.bot')!(), /1\. In the sidebar's Bots section/)
+})
+
+test('a focused workspace outside every project refreshes once, not on every panel load', async () => {
+  const { requests, calls } = await setup(undefined, 'ws-bot')
+  const before = calls.filter((m) => m === 'workspace.list').length
+  for (let i = 0; i < 5; i++) {
+    const state = await requests.get('project.state')!({})
+    assert.equal(state.project, null)
+  }
+  assert.equal(calls.filter((m) => m === 'workspace.list').length - before, 1)
+})
+
+test('a bot home the MCP server learned shows its project in the panel', async () => {
+  const { requests, worker, home, repo, commands } = await setup(undefined, 'ws-bot')
+  await commands.get('projects.enable')!() // focused on the bot home: no project yet
+  const projectId = projectIdFor({ id: 'orca-p1', name: 'Brain' })
+  await writeFile(join(home, 'aliases.json'), JSON.stringify({ version: 1, aliases: [{ path: `${repo}-bot`, projectId }] }))
+  await worker.refresh()
+  const state = await requests.get('project.state')!({})
+  assert.equal(state.project?.name, 'Brain')
+  const saved = JSON.parse(await readFile(join(home, 'workspaces.json'), 'utf8'))
+  assert.ok(saved.workspaces.some((row: any) => row.workspaceId === 'ws-bot' && row.projectId === projectId))
 })
