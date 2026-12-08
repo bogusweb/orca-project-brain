@@ -15,6 +15,7 @@ import {
   readTextOrNull,
   updateLocalConfig
 } from './home.ts'
+import { registerOverview } from './overview-worker.ts'
 import { buildProjectBlock, prependBlock } from './prompt.ts'
 import { isLocalWorkspace, loadRegistry, saveRegistry, type WorkspaceRegistry } from './registry.ts'
 
@@ -251,6 +252,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   orca.commands.register('projects.disable', () => setEnabled(false))
   orca.commands.register('projects.instructions', () => showInstructions())
   orca.settings?.onDidChange?.(() => scheduleRefresh())
+  const overview = registerOverview(orca, { projectForWorkspace, refresh })
 
   if (options.watchFiles !== false) {
     void mkdir(homeRoot, { recursive: true }).then(() => {
@@ -271,6 +273,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     dispose() {
       clearTimeout(refreshTimer)
       watcher?.close()
+      overview.dispose()
     }
   }
 }

@@ -51,6 +51,24 @@ Palette commands (with a workspace open):
 The repository file takes the same keys except the coordinator's `model`, which stays local
 because it depends on each person's subscription. Unknown keys and wrong types are ignored.
 
+## Overview
+
+The Overview tab shows the workspaces of the focused project, grouped the way you act on them:
+
+| Group | When |
+| --- | --- |
+| Waiting on you | An agent is blocked or waiting for an answer or a permission |
+| Working | An agent is working |
+| Ready for review | The branch has an open pull request (not a draft) |
+| Landing | The pull request is approved or set to auto-merge |
+| Idle | Nothing runs and there is no open pull request, or only a draft |
+| Resolved | The pull request was merged or closed |
+
+Agent states come from Orca and move a workspace between groups as they change. Pull requests
+come from the GitHub CLI (`gh pr list`, one call per project, cached for a minute and read again
+when an agent finishes or you press Refresh), so `gh` must be installed and signed in. Pressing a
+workspace opens it in Orca.
+
 ## Where files live
 
 The project home is outside the repository, so an agent never commits memory by mistake:
@@ -71,6 +89,8 @@ The project home is outside the repository, so an agent never commits memory by 
 | --- | --- |
 | `workspace:read` | List projects, worktrees and terminals to know which project a prompt belongs to |
 | `settings:own` | Read "Enable in new projects" |
+| `agent:read` | Hear agent state changes for the Overview |
+| `workspace:write` | Open a workspace when you press it in the Overview |
 
 Hooks: `agent.launch.before` (only remembers which workspace a terminal belongs to, never changes
 the launch) and `agent.prompt.before` (adds the project block). Both pass the event unchanged on

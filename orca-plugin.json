@@ -41,6 +41,9 @@
       },
       {
         "on": "workspace.removed"
+      },
+      {
+        "on": "agent.status.changed"
       }
     ],
     "hooks": [
@@ -67,6 +70,12 @@
     },
     {
       "kind": "settings:own"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:write"
     }
   ]
 }
