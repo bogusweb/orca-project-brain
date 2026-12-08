@@ -4,9 +4,9 @@ Projects for [Orca](https://orca.dev): shared instructions, file-based memory an
 for every agent Orca launches, in the spirit of Claude Projects. It works with any agent Orca
 runs and stays off until you turn it on for a project.
 
-> Status: early development (v0.1). Tasks are tracked in
-> [issues](https://github.com/bogusweb/orca-project-brain/issues). Not yet tested end to end in
-> a running Orca: see [docs/spike.md](docs/spike.md).
+> Status: v0.1, tested on Orca 1.4.299 (macOS) with Claude Code. Tasks are tracked in
+> [issues](https://github.com/bogusweb/orca-project-brain/issues); test notes are in
+> [docs/spike.md](docs/spike.md).
 
 ## What it does
 
@@ -22,8 +22,10 @@ runs and stays off until you turn it on for a project.
   into the same block. Agents read and write notes through the `project_context` MCP tool:
   `read`, `memory_read`, `memory_save`, `memory_delete`. Limits: 200 notes, title 64
   characters, description 150, content 8 KB.
-- **Projects panel.** The focused workspace's project: on/off switch, goal, instructions file,
-  memory notes (read and delete), and the coordinator.
+- **Projects panel.** One sidebar panel for the focused workspace's project, in three tabs:
+  **Threads** (start the coordinator, and an overview of every workspace grouped by what it
+  needs: waiting on you, working, ready for review, landing, idle, resolved), **Context** (goal,
+  instructions, on/off for agents, storage) and **Memory** (search, read and delete notes).
 - **Coordinator.** "Projects: Start coordinator" (or the panel) starts an agent in the
   workspace with the project context and Orca's orchestration skill; it hands tasks to workers,
   each in its own worktree. Agent, model and effort come from `project.json`. Needs
