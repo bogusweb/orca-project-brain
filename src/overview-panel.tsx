@@ -6,7 +6,6 @@ import {
   Callout,
   Collapsible,
   EmptyState,
-  Heading,
   IconButton,
   Link,
   List,
@@ -22,7 +21,8 @@ import {
   Text,
   type PanelContext
 } from 'orca'
-import type { GroupId, OverviewSnapshot, Thread } from './overview.ts'
+import './overview-protocol'
+import type { GroupId, OverviewSnapshot, Thread } from './overview'
 
 const snapshot = atom<OverviewSnapshot | null>(null)
 const loading = atom(false)
@@ -115,8 +115,7 @@ export function OverviewTab() {
   const groups = current.groups.filter((group) => group.threads.length > 0)
   return (
     <Stack gap="md">
-      <Row justify="between" align="center">
-        <Heading level={3}>{current.projectName}</Heading>
+      <Row justify="end" align="center">
         <Row gap="xs" align="center">
           <Text size="xs" muted>
             Updated <RelativeTime at={current.updatedAt} />

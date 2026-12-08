@@ -4,21 +4,28 @@ Projects for [Orca](https://orca.dev): shared instructions, file-based memory an
 for every agent Orca launches, in the spirit of Claude Projects. It works with any agent Orca
 runs and stays off until you turn it on for a project.
 
-> Status: early development (v0.1, stage P1). Tasks are tracked in
-> [issues](https://github.com/bogusweb/orca-project-brain/issues).
+> Status: early development (v0.1). Tasks are tracked in
+> [issues](https://github.com/bogusweb/orca-project-brain/issues). Not yet tested end to end in
+> a running Orca: see [docs/spike.md](docs/spike.md).
 
-## What it does today
+## What it does
 
 - **Opt-in per project.** Nothing changes in a project until it is enabled.
 - **Project instructions.** `INSTRUCTIONS.md` (up to 16 000 characters) and the project goal are
   put in front of the first prompt Orca sends to each agent session: a launch prompt, an
   orchestration dispatch, an automation, or `orca terminal send`. Later prompts in the same
-  session pass unchanged. Text you type into an agent yourself is never hooked by Orca.
-- **Memory index.** If `memory/MEMORY.md` exists, its index goes in the same block. Reading and
-  writing notes through the `project_context` MCP tool is the next stage.
-
-Coming next: the `project_context` MCP server (P2), the Projects panel, a coordinator command
-(P3) and an overview of thread states (P4).
+  session pass unchanged. Text you type into an agent yourself is never hooked by Orca; for
+  those sessions the MCP server tells the agent to read the context itself.
+- **Memory.** One Markdown note per subject in `memory/`, with an index (`MEMORY.md`) that goes
+  into the same block. Agents read and write notes through the `project_context` MCP tool:
+  `read`, `memory_read`, `memory_save`, `memory_delete`. Limits: 200 notes, title 64
+  characters, description 150, content 8 KB.
+- **Projects panel.** The focused workspace's project: on/off switch, goal, instructions file,
+  memory notes (read and delete), and the coordinator.
+- **Coordinator.** "Projects: Start coordinator" (or the panel) starts an agent in the
+  workspace with the project context and Orca's orchestration skill; it hands tasks to workers,
+  each in its own worktree. Agent, model and effort come from `project.json`. Needs
+  orchestration turned on in Settings → Experimental.
 
 ## Turning it on
 
@@ -35,6 +42,7 @@ Palette commands (with a workspace open):
 - **Projects: Enable in this project** creates the project home with an empty `INSTRUCTIONS.md`.
 - **Projects: Disable in this project** stops the injection; files stay on disk.
 - **Projects: Show instructions file** prints where the instructions live.
+- **Projects: Start coordinator** starts the coordinator in the focused workspace.
 
 `project.json` holds the whole configuration:
 
@@ -79,22 +87,36 @@ The project home is outside the repository, so an agent never commits memory by 
   <project>-<hash>/
     project.json         local configuration
     INSTRUCTIONS.md      up to 16 000 characters
-    memory/MEMORY.md     memory index
+    memory/MEMORY.md     memory index (generated)
+    memory/<name>.md     one note each
     files/               materials and thread results
+  bin/server.mjs         the MCP server, copied here by the plugin
 ```
+
+### Why the MCP server lives in `bin/`
+
+Orca starts a plugin's MCP server from the manifest's `command` and `args`, which cannot name a
+file inside the plugin. The worker copies `mcp/server.mjs` and `mcp/memory.mjs` to
+`~/.orca-projects/bin/` whenever they change, and the manifest starts it with `node -e`.
+The server finds its project from its working directory (or a `path` the agent passes)
+through `workspaces.json`.
 
 ## Access it asks for
 
 | Capability | Why |
 | --- | --- |
 | `workspace:read` | List projects, worktrees and terminals to know which project a prompt belongs to |
+| `agent:launch` | Start the coordinator when you ask for it |
 | `settings:own` | Read "Enable in new projects" |
 | `agent:read` | Hear agent state changes for the Overview |
 | `workspace:write` | Open a workspace when you press it in the Overview |
 
-Hooks: `agent.launch.before` (only remembers which workspace a terminal belongs to, never changes
-the launch) and `agent.prompt.before` (adds the project block). Both pass the event unchanged on
+Hooks: `agent.launch.before` (remembers which workspace a terminal belongs to, and adds the
+model flags only to the coordinator launch you started) and `agent.prompt.before` (adds the project block). Both pass the event unchanged on
 any error. Local workspaces only: SSH, WSL and `runtime:` hosts are left alone.
+
+MCP server `projects`: runs `node` with the installed `server.mjs`; it reads and writes only
+`~/.orca-projects`. No network, no telemetry, no dependencies.
 
 ## Development
 
