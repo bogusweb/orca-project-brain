@@ -224,6 +224,27 @@ through `workspaces.json`.
 
 ## Access it asks for
 
+### Why "Full access"
+
+Orca shows "Full access" for every plugin whose manifest says `"execution": "trusted-worker"`.
+Orca has no narrower tier that could do this plugin's job. Hooks and event subscriptions run
+only in a trusted worker, and so do commands without a built-in action. Orca's host API has no
+file access, so the narrower tiers (`sandboxed-ui`, `declarative`, `data`) could not read the
+instructions or memory either. Without a worker the plugin could add nothing to an agent's
+prompt.
+
+What the worker actually does outside Orca's host API:
+
+- reads and writes `~/.orca-projects` (project homes, memory, instructions, the import inbox,
+  the copied MCP server in `bin/`);
+- reads `.orca/projects.json` in the repositories of your projects;
+- runs `gh pr list` (read-only) for the PR state in Threads, when `gh` is installed; `gh` uses
+  its own GitHub sign-in.
+
+It does not read other files, open network connections itself, or touch SSH keys or other
+saved logins.
+The code is small and has no dependencies, so you can check this in `src/` and `mcp/`.
+
 | Capability | Why |
 | --- | --- |
 | `workspace:read` | List projects, worktrees and terminals to know which project a prompt belongs to |
