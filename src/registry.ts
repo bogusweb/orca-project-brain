@@ -13,6 +13,10 @@ export type WorkspaceEntry = {
   workspaceId: string
   /** Main checkout of the project, where `.orca/projects.json` is read from. */
   projectRoot: string
+  /** Copied from the resolved configuration for the MCP server, which reads no config files. */
+  projectName?: string
+  enabled?: boolean
+  goal?: string
 }
 
 export type RegistryFile = {

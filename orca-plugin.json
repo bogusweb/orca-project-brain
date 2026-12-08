@@ -33,6 +33,11 @@
         "id": "projects.instructions",
         "title": "Projects: Show instructions file",
         "when": "workspace"
+      },
+      {
+        "id": "projects.coordinator",
+        "title": "Projects: Start coordinator",
+        "when": "workspace"
       }
     ],
     "events": [
@@ -59,11 +64,36 @@
         "type": "boolean",
         "default": false
       }
+    ],
+    "panels": [
+      {
+        "id": "projects",
+        "title": "Projects",
+        "icon": "book",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "projects",
+        "command": "node",
+        "args": [
+          "-e",
+          "const{join}=require('node:path');const{homedir}=require('node:os');const{pathToFileURL}=require('node:url');import(pathToFileURL(join(process.env.PROJECT_BRAIN_HOME||join(homedir(),'.orca-projects'),'bin','server.mjs')).href)"
+        ],
+        "env": {
+          "PROJECT_BRAIN_SERVE": "1"
+        }
+      }
     ]
   },
   "capabilities": [
     {
       "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:launch"
     },
     {
       "kind": "settings:own"

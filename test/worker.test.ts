@@ -15,6 +15,8 @@ const fakeOrca = (options: { repo: string; settings?: Record<string, unknown>; f
   const hooks = new Map<string, Handler>()
   const events = new Map<string, Handler>()
   const commands = new Map<string, Handler>()
+  const requests = new Map<string, Handler>()
+  const launches: any[] = []
   const calls: string[] = []
   const results: Record<string, unknown> = {
     'project.list': { projects: [{ id: 'orca-p1', name: 'Brain', path: options.repo, hostId: 'local' }], truncated: false },
@@ -30,14 +32,24 @@ const fakeOrca = (options: { repo: string; settings?: Record<string, unknown>; f
   }
   const orca = {
     host: {
-      call: async (method: string) => {
+      call: async (method: string, params?: any) => {
         calls.push(method)
+        if (method === 'agent.launch') {
+          launches.push(params)
+          const decision = hooks.get('agent.launch.before')!(
+            { agent: params.agent, workspaceId: params.workspaceId, terminalId: 't-coord', command: params.agent, env: {} },
+            (event: unknown) => event
+          )
+          launches.push(decision)
+          return { terminalId: 't-coord' }
+        }
         return results[method]
       }
     },
     hooks: { on: (name: string, handler: Handler) => hooks.set(name, handler) },
     events: { on: (name: string, handler: Handler) => events.set(name, handler) },
     commands: { register: (id: string, handler: Handler) => commands.set(id, handler) },
+    panels: { handle: (name: string, handler: Handler) => requests.set(name, handler), post: () => undefined },
     settings: { get: async (key: string) => options.settings?.[key] ?? null },
     log: () => undefined
   }
@@ -46,7 +58,7 @@ const fakeOrca = (options: { repo: string; settings?: Record<string, unknown>; f
       { agent: 'claude', terminalId, prompt: text, inputKind: 'launch' },
       (event: unknown) => event
     ) as Promise<{ prompt: string }>
-  return { orca: orca as any, hooks, events, commands, calls, prompt }
+  return { orca: orca as any, hooks, events, commands, calls, prompt, requests, launches }
 }
 
 const setup = async (settings?: Record<string, unknown>) => {
@@ -55,7 +67,7 @@ const setup = async (settings?: Record<string, unknown>) => {
   const home = join(root, 'home')
   await mkdir(repo, { recursive: true })
   const fake = fakeOrca({ repo, settings })
-  const worker = createWorker(fake.orca, { homeRoot: home, watchFiles: false })
+  const worker = createWorker(fake.orca, { homeRoot: home, watchFiles: false, installServer: false })
   await worker.refresh()
   const paths = projectPaths(home, projectIdFor({ id: 'orca-p1', name: 'Brain' }))
   return { ...fake, worker, home, repo, paths }
@@ -117,4 +129,32 @@ test('a removed workspace leaves workspaces.json', async () => {
   await new Promise((resolve) => setTimeout(resolve, 20))
   const saved = JSON.parse(await readFile(join(home, 'workspaces.json'), 'utf8'))
   assert.deepEqual(saved.workspaces, [])
+})
+
+test('the panel sees the project, its notes, and can start the coordinator', async () => {
+  const { requests, paths, launches, prompt } = await setup()
+  const off = await requests.get('project.state')!({})
+  assert.equal(off.project.enabled, false)
+  assert.match((await requests.get('coordinator.start')!({})).message, /Turn Projects on/)
+
+  await requests.get('project.setEnabled')!({ enabled: true })
+  await requests.get('project.setGoal')!({ goal: '  Ship v1  ' })
+  await writeFile(join(paths.memoryDir, 'style.md'), '---\ntitle: Style\ndescription: Tabs.\nupdated: x\n---\nUse tabs.\n')
+  await writeFile(join(paths.dir, 'project.json'), JSON.stringify({ enabled: true, goal: 'Ship v1', coordinator: { agent: 'claude', model: 'opus' } }))
+  await requests.get('project.setGoal')!({ goal: 'Ship v1' })
+
+  const on = await requests.get('project.state')!({})
+  assert.equal(on.project.goal, 'Ship v1')
+  assert.deepEqual(on.project.notes.map((n: { name: string }) => n.name), ['style'])
+  assert.equal((await requests.get('memory.read')!({ name: 'style' })).content, 'Use tabs.')
+
+  const started = await requests.get('coordinator.start')!({ task: 'Plan P3' })
+  assert.match(started.message, /claude coordinator/)
+  assert.match(launches[0].prompt, /Project goal: Ship v1[\s\S]*## Your role[\s\S]*Plan P3/)
+  assert.equal(launches[1].command, 'claude --model opus')
+  // The coordinator's own first prompt is not wrapped a second time.
+  assert.equal((await prompt('t-coord', 'hi')).prompt, 'hi')
+
+  await requests.get('memory.delete')!({ name: 'style' })
+  assert.deepEqual((await requests.get('project.state')!({})).project.notes, [])
 })

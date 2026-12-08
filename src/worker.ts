@@ -4,7 +4,13 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { resolveConfig, type ResolvedConfig } from './config.ts'
+import { GOAL_MAX_LENGTH, resolveConfig, type ResolvedConfig } from './config.ts'
+import {
+  DEFAULT_COORDINATOR_AGENT,
+  buildCoordinatorPrompt,
+  readCoordinatorSkill,
+  withModelFlags
+} from './coordinator.ts'
 import {
   defaultHomeRoot,
   ensureProjectHome,
@@ -15,8 +21,12 @@ import {
   readTextOrNull,
   updateLocalConfig
 } from './home.ts'
+import { installServer } from './install.ts'
 import { buildProjectBlock, prependBlock } from './prompt.ts'
+import type { NoteSummary, PanelState, ProjectView } from './protocol.ts'
 import { isLocalWorkspace, loadRegistry, saveRegistry, type WorkspaceRegistry } from './registry.ts'
+// @ts-ignore -- plain JavaScript shared with the MCP server
+import { deleteNote, listNotes, readNote } from '../mcp/memory.mjs'
 
 /** Hooks get 2 s from Orca; finding a terminal's workspace must leave room to answer. */
 const TERMINAL_LOOKUP_BUDGET_MS = 1_200
@@ -39,21 +49,31 @@ export type ProjectState = {
   projectRoot: string
   config: ResolvedConfig
   block: string | null
+  instructionsLength: number
 }
 
 type HookEvent = { agent: string | null; terminalId: string; prompt: string; inputKind: string }
-type LaunchEvent = { workspaceId: string | null; terminalId?: string }
+type LaunchEvent = {
+  agent: string
+  workspaceId: string | null
+  terminalId?: string
+  command: string
+  env: Record<string, string>
+}
 type Next<E> = ((event: E) => unknown) | undefined
 
 export type WorkerOptions = {
   homeRoot?: string
-  /** Tests turn off the file watcher. */
+  /** Tests turn off the file watcher and the server install. */
   watchFiles?: boolean
+  installServer?: boolean
 }
 
 export type ProjectsWorker = {
   refresh(): Promise<void>
   projectForWorkspace(workspaceId: string): ProjectState | undefined
+  /** The project home folder, for other parts of the plugin. */
+  homeRoot: string
   dispose(): void
 }
 
@@ -70,6 +90,8 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   let watcher: FSWatcher | undefined
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   let refreshing: Promise<void> = Promise.resolve()
+  /** A coordinator launch this worker asked for, so its launch hook adds the model flags. */
+  let pendingCoordinator: { workspaceId: string; agent: string; config: ResolvedConfig } | undefined
 
   const call = <T>(method: string, params?: unknown, signal?: AbortSignal): Promise<T> =>
     (orca.host.call as (m: string, p?: unknown, o?: { signal?: AbortSignal }) => Promise<T>)(
@@ -105,7 +127,14 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
           inject: config.inject
         })
       : null
-    return { projectId, name: row.name, projectRoot: row.path, config, block }
+    return {
+      projectId,
+      name: row.name,
+      projectRoot: row.path,
+      config,
+      block,
+      instructionsLength: instructions?.length ?? 0
+    }
   }
 
   const doRefresh = async (): Promise<void> => {
@@ -129,12 +158,24 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
         path: row.path,
         projectId: state.projectId,
         workspaceId: row.id,
-        projectRoot: state.projectRoot
+        projectRoot: state.projectRoot,
+        projectName: state.name,
+        enabled: state.config.enabled,
+        goal: state.config.goal
       })
     }
     registry = next
     await mkdir(homeRoot, { recursive: true })
     await saveRegistry(homeRoot, next)
+    postChanged()
+  }
+
+  const postChanged = (): void => {
+    try {
+      orca.panels?.post?.('project.changed' as never, { at: Date.now() } as never)
+    } catch {
+      // No panel open.
+    }
   }
 
   const refresh = (): Promise<void> => {
@@ -198,10 +239,23 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
       // A new agent in a reused terminal is a new session.
       injectedTerminals.delete(event.terminalId)
     }
+    const pending = pendingCoordinator
+    if (pending && pending.workspaceId === event.workspaceId && pending.agent === event.agent) {
+      pendingCoordinator = undefined
+      // The coordinator's prompt already holds the project block.
+      if (event.terminalId) injectedTerminals.add(event.terminalId)
+      const command = withModelFlags(event.command, event.agent, pending.config.coordinator)
+      if (command !== event.command) {
+        const changed = { ...event, command }
+        return next ? next(changed) : changed
+      }
+    }
     return next ? next(event) : undefined
   }
 
-  const activeProject = async (): Promise<ProjectState | string> => {
+  const activeWorkspace = async (): Promise<
+    { workspaceId: string; project: ProjectState } | string
+  > => {
     const context = await call<{ workspaceId?: string } | null>('workspace.readContext')
     if (!context?.workspaceId) return 'Open a workspace of a local project first.'
     let project = projectForWorkspace(context.workspaceId)
@@ -209,7 +263,14 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
       await refresh()
       project = projectForWorkspace(context.workspaceId)
     }
-    return project ?? 'This workspace is not in a local project, so Projects cannot serve it yet.'
+    return project
+      ? { workspaceId: context.workspaceId, project }
+      : 'This workspace is not in a local project, so Projects cannot serve it yet.'
+  }
+
+  const activeProject = async (): Promise<ProjectState | string> => {
+    const active = await activeWorkspace()
+    return typeof active === 'string' ? active : active.project
   }
 
   const setEnabled = async (enabled: boolean): Promise<string> => {
@@ -237,6 +298,90 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     return `${project.name} instructions: ${paths.instructions}`
   }
 
+  const panelState = async (): Promise<PanelState> => {
+    const project = await activeProject()
+    if (typeof project === 'string') return { project: null, reason: project }
+    const paths = projectPaths(homeRoot, project.projectId)
+    const notes: NoteSummary[] = (await listNotes(paths.memoryDir)).map(
+      (note: NoteSummary) => ({
+        name: note.name,
+        title: note.title,
+        description: note.description,
+        updated: note.updated
+      })
+    )
+    const view: ProjectView = {
+      projectId: project.projectId,
+      name: project.name,
+      enabled: project.config.enabled,
+      enabledBy: project.config.enabledBy,
+      goal: project.config.goal,
+      homePath: paths.dir,
+      instructionsPath: paths.instructions,
+      instructionsLength: project.instructionsLength,
+      coordinatorAgent: project.config.coordinator.agent ?? DEFAULT_COORDINATOR_AGENT,
+      notes
+    }
+    return { project: view }
+  }
+
+  const setGoal = async (goal: string): Promise<string> => {
+    const project = await activeProject()
+    if (typeof project === 'string') return project
+    await updateLocalConfig(projectPaths(homeRoot, project.projectId), {
+      goal: goal.trim().slice(0, GOAL_MAX_LENGTH)
+    })
+    await refresh()
+    return 'Goal saved.'
+  }
+
+  const memoryDirOfActive = async (): Promise<string> => {
+    const project = await activeProject()
+    if (typeof project === 'string') throw Object.assign(new Error(project), { code: 'no_project' })
+    return projectPaths(homeRoot, project.projectId).memoryDir
+  }
+
+  /** Starts the coordinator agent in the focused workspace with the project context. */
+  const startCoordinator = async (task?: string): Promise<string> => {
+    const active = await activeWorkspace()
+    if (typeof active === 'string') return active
+    const { project, workspaceId } = active
+    if (!project.config.enabled) return `Turn Projects on in ${project.name} first.`
+    const agent = project.config.coordinator.agent ?? DEFAULT_COORDINATOR_AGENT
+    const prompt = buildCoordinatorPrompt({
+      skill: await readCoordinatorSkill(),
+      block: project.block,
+      config: project.config,
+      task
+    })
+    pendingCoordinator = { workspaceId, agent, config: project.config }
+    try {
+      await call('agent.launch', { workspaceId, agent, prompt })
+    } finally {
+      // The launch hook has run by now, or never will.
+      pendingCoordinator = undefined
+    }
+    return `Started the ${agent} coordinator for ${project.name}.`
+  }
+
+  orca.panels?.handle?.('project.state' as never, (() => panelState()) as never)
+  orca.panels?.handle?.('project.setEnabled' as never, (async ({ enabled }: { enabled: boolean }) => ({
+    message: await setEnabled(enabled)
+  })) as never)
+  orca.panels?.handle?.('project.setGoal' as never, (async ({ goal }: { goal: string }) => ({
+    message: await setGoal(String(goal ?? ''))
+  })) as never)
+  orca.panels?.handle?.('memory.read' as never, (async ({ name }: { name: string }) =>
+    readNote(await memoryDirOfActive(), name)) as never)
+  orca.panels?.handle?.('memory.delete' as never, (async ({ name }: { name: string }) => {
+    const deleted = await deleteNote(await memoryDirOfActive(), name)
+    await refresh()
+    return { message: `Deleted ${deleted.name}.` }
+  }) as never)
+  orca.panels?.handle?.('coordinator.start' as never, (async ({ task }: { task?: string }) => ({
+    message: await startCoordinator(task)
+  })) as never)
+
   orca.hooks.on('agent.prompt.before' as never, onPrompt as never)
   orca.hooks.on('agent.launch.before' as never, onLaunch as never)
   orca.events.on('workspace.created' as never, (() => scheduleRefresh()) as never)
@@ -250,7 +395,14 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   orca.commands.register('projects.enable', () => setEnabled(true))
   orca.commands.register('projects.disable', () => setEnabled(false))
   orca.commands.register('projects.instructions', () => showInstructions())
+  orca.commands.register('projects.coordinator', () => startCoordinator())
   orca.settings?.onDidChange?.(() => scheduleRefresh())
+
+  if (options.installServer !== false) {
+    void installServer(homeRoot).catch((error: unknown) =>
+      orca.log(`installing the MCP server failed: ${errorMessage(error)}`)
+    )
+  }
 
   if (options.watchFiles !== false) {
     void mkdir(homeRoot, { recursive: true }).then(() => {
@@ -268,6 +420,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   return {
     refresh,
     projectForWorkspace,
+    homeRoot,
     dispose() {
       clearTimeout(refreshTimer)
       watcher?.close()
