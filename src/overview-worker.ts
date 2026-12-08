@@ -1,0 +1,267 @@
+// The worker's side of the Overview: answers the panel with the focused project's workspaces
+// grouped by state, and posts a new snapshot whenever an agent changes state, so a workspace moves
+// between groups without the panel asking again.
+
+import type { OrcaWorkerApi } from 'orca/worker'
+import { createPullRequestSource, type BranchPullRequests, type PullRequestSource } from './github.ts'
+import {
+  groupThreads,
+  type AgentInfo,
+  type AgentState,
+  type OverviewSnapshot,
+  type ThreadInput,
+  type WorkspaceStatusState
+} from './overview.ts'
+import { isLocalWorkspace } from './registry.ts'
+import type { ProjectState } from './worker.ts'
+
+const POST_DEBOUNCE_MS = 250
+
+type WorkspaceRow = {
+  id: string
+  name: string
+  projectId?: string | null
+  path: string
+  branch: string | null
+  hostId: string | null
+  status?: {
+    state: WorkspaceStatusState
+    unread: boolean
+    terminalCount: number
+    lastActivityAt: number | null
+  }
+}
+
+type AgentRow = {
+  terminalId: string | null
+  title: string | null
+  agent: string | null
+  state: AgentState
+  stateStartedAt: number
+}
+
+export type AgentStatusEvent = {
+  workspaceId: string | null
+  workspaceListId?: string
+  paneKey: string
+  terminalId?: string
+  title?: string
+  state: AgentState
+  receivedAt: number
+}
+
+export type OverviewDeps = {
+  projectForWorkspace(workspaceId: string): ProjectState | undefined
+  refresh(): Promise<void>
+}
+
+export type OverviewOptions = {
+  pullRequests?: PullRequestSource
+  now?: () => number
+}
+
+export type OverviewService = {
+  snapshot(options?: { fresh?: boolean }): Promise<OverviewSnapshot>
+  onAgentStatus(event: AgentStatusEvent): void
+  dispose(): void
+}
+
+/** What the last snapshot was built from, kept so agent events can rebuild it without the host. */
+type Shown = {
+  projectName: string
+  projectRoot: string
+  rows: WorkspaceRow[]
+  prs: BranchPullRequests
+}
+
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
+export const registerOverview = (
+  orca: OrcaWorkerApi,
+  deps: OverviewDeps,
+  options: OverviewOptions = {}
+): OverviewService => {
+  const pullRequests = options.pullRequests ?? createPullRequestSource()
+  const now = options.now ?? Date.now
+  /** Agents per workspace id, keyed by terminal id (or pane key when Orca names no terminal). */
+  const agents = new Map<string, Map<string, AgentInfo>>()
+  let shown: Shown | undefined
+  let postTimer: ReturnType<typeof setTimeout> | undefined
+
+  const call = <T>(method: string, params?: unknown): Promise<T> =>
+    (orca.host.call as (m: string, p?: unknown) => Promise<T>)(method, params)
+
+  const listWorkspaces = async (): Promise<WorkspaceRow[]> => {
+    try {
+      return (await call<{ workspaces: WorkspaceRow[] }>('workspace.list', { includeStatus: true }))
+        .workspaces
+    } catch (error) {
+      // An Orca before host API 1.7 refuses `includeStatus`; agents.list still has the states.
+      if ((error as { code?: string }).code !== 'invalid_params') throw error
+      return (await call<{ workspaces: WorkspaceRow[] }>('workspace.list')).workspaces
+    }
+  }
+
+  const loadAgents = async (rows: readonly WorkspaceRow[]): Promise<void> => {
+    const wanted = rows.filter((row) => row.status?.terminalCount !== 0)
+    const lists = await Promise.allSettled(
+      wanted.map((row) =>
+        call<{ agents: AgentRow[] }>('agents.list', { workspaceId: row.id }).then((result) => ({
+          row,
+          agents: result.agents
+        }))
+      )
+    )
+    for (const row of rows) agents.delete(row.id)
+    for (const list of lists) {
+      if (list.status !== 'fulfilled') continue
+      const byKey = new Map<string, AgentInfo>()
+      list.value.agents.forEach((agent, index) => {
+        const key = agent.terminalId ?? `agent-${index}`
+        byKey.set(key, {
+          key,
+          title: agent.title,
+          agent: agent.agent,
+          state: agent.state,
+          since: agent.stateStartedAt ?? null
+        })
+      })
+      agents.set(list.value.row.id, byKey)
+    }
+  }
+
+  const compose = (view: Shown): OverviewSnapshot => {
+    const byBranch = view.prs.kind === 'ok' ? view.prs.byBranch : undefined
+    const inputs: ThreadInput[] = view.rows.map((row) => ({
+      workspaceId: row.id,
+      name: row.name,
+      branch: row.branch,
+      status: row.status
+        ? { state: row.status.state, lastActivityAt: row.status.lastActivityAt }
+        : null,
+      agents: [...(agents.get(row.id)?.values() ?? [])],
+      pr: (row.branch && byBranch?.get(row.branch)) || null
+    }))
+    return {
+      kind: 'project',
+      projectName: view.projectName,
+      groups: groupThreads(inputs),
+      prStatus:
+        view.prs.kind === 'ok' ? { kind: 'ok' } : { kind: 'unavailable', reason: view.prs.reason },
+      updatedAt: now()
+    }
+  }
+
+  const snapshot = async ({ fresh = false } = {}): Promise<OverviewSnapshot> => {
+    const context = await call<{ workspaceId?: string } | null>('workspace.readContext')
+    if (!context?.workspaceId) {
+      shown = undefined
+      return { kind: 'no-workspace', message: 'Open a workspace to see its project.' }
+    }
+    const workspaceId = context.workspaceId
+    let project = deps.projectForWorkspace(workspaceId)
+    if (!project) {
+      await deps.refresh()
+      project = deps.projectForWorkspace(workspaceId)
+    }
+    if (!project) {
+      shown = undefined
+      return {
+        kind: 'no-workspace',
+        message: 'This workspace is not in a local project, so Projects cannot show it.'
+      }
+    }
+    if (!project.config.enabled) {
+      shown = undefined
+      return {
+        kind: 'disabled',
+        projectName: project.name,
+        message: 'Projects is off here. Run "Projects: Enable in this project" to turn it on.'
+      }
+    }
+    const all = await listWorkspaces()
+    const focused = all.find((row) => row.id === workspaceId)
+    const orcaProjectId = focused?.projectId
+    const rows = all.filter(
+      (row) =>
+        isLocalWorkspace(row) &&
+        (orcaProjectId ? row.projectId === orcaProjectId : row.id === workspaceId)
+    )
+    const [prs] = await Promise.all([
+      pullRequests.forProject(project.projectRoot, { fresh }),
+      loadAgents(rows)
+    ])
+    shown = { projectName: project.name, projectRoot: project.projectRoot, rows, prs }
+    return compose(shown)
+  }
+
+  const post = (): void => {
+    if (!shown) return
+    try {
+      orca.panels?.post('overview.changed' as never, compose(shown) as never)
+    } catch (error) {
+      orca.log(`posting the overview failed: ${errorMessage(error)}`)
+    }
+  }
+
+  const schedulePost = (): void => {
+    clearTimeout(postTimer)
+    postTimer = setTimeout(post, POST_DEBOUNCE_MS)
+  }
+
+  /** An agent that just finished may have opened or updated a pull request. */
+  const refreshPullRequests = (view: Shown): void => {
+    pullRequests.invalidate(view.projectRoot)
+    void pullRequests.forProject(view.projectRoot).then((prs) => {
+      if (shown !== view) return
+      shown = { ...view, prs }
+      schedulePost()
+    })
+  }
+
+  const onAgentStatus = (event: AgentStatusEvent): void => {
+    const view = shown
+    const workspaceId = event.workspaceListId ?? event.workspaceId
+    if (!view || !workspaceId || !view.rows.some((row) => row.id === workspaceId)) return
+    const key = event.terminalId ?? event.paneKey
+    const byKey = agents.get(workspaceId) ?? new Map<string, AgentInfo>()
+    const before = byKey.get(key)
+    byKey.set(key, {
+      key,
+      title: event.title ?? before?.title ?? null,
+      agent: before?.agent ?? null,
+      state: event.state,
+      since: event.receivedAt
+    })
+    agents.set(workspaceId, byKey)
+    // The coarse workspace status is from the last listing; the agent's own state is newer.
+    shown = {
+      ...view,
+      rows: view.rows.map((row) =>
+        row.id === workspaceId && row.status
+          ? { ...row, status: { ...row.status, state: 'active', lastActivityAt: event.receivedAt } }
+          : row
+      )
+    }
+    if (event.state === 'done') refreshPullRequests(shown)
+    schedulePost()
+  }
+
+  orca.panels?.handle('overview.get' as never, (async (input: { fresh?: boolean } | null) =>
+    snapshot({ fresh: input?.fresh === true })) as never)
+  orca.panels?.handle('overview.open' as never, (async (input: { workspaceId: string }) => {
+    await call('workspace.open', { workspaceId: input.workspaceId })
+    return { opened: true }
+  }) as never)
+  orca.events.on('agent.status.changed' as never, ((event: AgentStatusEvent) =>
+    onAgentStatus(event)) as never)
+
+  return {
+    snapshot,
+    onAgentStatus,
+    dispose() {
+      clearTimeout(postTimer)
+    }
+  }
+}

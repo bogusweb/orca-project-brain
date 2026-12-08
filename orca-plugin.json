@@ -1,0 +1,111 @@
+{
+  "$schema": "https://orca.dev/schemas/orca-plugin.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "project-brain",
+  "name": "Project Brain",
+  "version": "0.1.0",
+  "description": "Projects for Orca: shared instructions, file-based memory and project context for every agent Orca launches. Opt-in per project.",
+  "author": {
+    "name": "bogusweb",
+    "url": "https://github.com/bogusweb"
+  },
+  "repository": "https://github.com/bogusweb/orca-project-brain",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "commands": [
+      {
+        "id": "projects.enable",
+        "title": "Projects: Enable in this project",
+        "when": "workspace"
+      },
+      {
+        "id": "projects.disable",
+        "title": "Projects: Disable in this project",
+        "when": "workspace"
+      },
+      {
+        "id": "projects.instructions",
+        "title": "Projects: Show instructions file",
+        "when": "workspace"
+      },
+      {
+        "id": "projects.coordinator",
+        "title": "Projects: Start coordinator",
+        "when": "workspace"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      },
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before"
+      },
+      {
+        "event": "agent.prompt.before"
+      }
+    ],
+    "settings": [
+      {
+        "key": "enableByDefault",
+        "title": "Enable in new projects",
+        "description": "Turn Projects on for projects that neither .orca/projects.json nor the local project.json configure.",
+        "type": "boolean",
+        "default": false
+      }
+    ],
+    "panels": [
+      {
+        "id": "projects",
+        "title": "Projects",
+        "icon": "book",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "projects",
+        "command": "node",
+        "args": [
+          "-e",
+          "const{join}=require('node:path');const{homedir}=require('node:os');const{pathToFileURL}=require('node:url');import(pathToFileURL(join(process.env.PROJECT_BRAIN_HOME||join(homedir(),'.orca-projects'),'bin','server.mjs')).href)"
+        ],
+        "env": {
+          "PROJECT_BRAIN_SERVE": "1"
+        }
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ]
+}
