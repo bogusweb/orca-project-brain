@@ -100,3 +100,11 @@ export const botSetupSteps = (input: { botName: string; soulPath: string; projec
   `In the bot's settings, under Project, set Bound project to ${input.projectName}.`,
   `In the bot's first chat, send: Set yourself up from ${input.soulPath}: make it your SOUL.md and follow it.`
 ]
+
+/**
+ * The repository a bot's SOUL.md names, if it came from buildBotSoul: the worker reads it from
+ * a bot's home to show that bot's project in the panel, since plugins cannot read a bot's
+ * bound project.
+ */
+export const projectRootInSoul = (soul: string): string | undefined =>
+  /"action":\s*"read",\s*"path":\s*"([^"]+)"/.exec(soul)?.[1]

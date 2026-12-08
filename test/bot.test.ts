@@ -39,3 +39,9 @@ test('a name Orca accepts and three steps ending with the first message', () => 
   assert.match(steps[1]!, /Bound project to Store/)
   assert.match(steps[2]!, /Set yourself up from \/x\/SOUL\.md/)
 })
+
+test('the repository is read back from a SOUL.md the plugin wrote', async () => {
+  const { projectRootInSoul } = await import('../src/bot.ts')
+  assert.equal(projectRootInSoul(soul()), '/Users/p/store')
+  assert.equal(projectRootInSoul('no call here'), undefined)
+})

@@ -23,7 +23,7 @@ import {
   readTextOrNull,
   updateLocalConfig
 } from './home.ts'
-import { botSetupSteps, buildBotSoul, suggestedBotName, writeBotSoul } from './bot.ts'
+import { botSetupSteps, buildBotSoul, projectRootInSoul, suggestedBotName, writeBotSoul } from './bot.ts'
 import { describeImport, findBundles, importBundle, INBOX_FOLDER, type Bundle } from './import.ts'
 import { installServer } from './install.ts'
 import { rewriteLaunchPrompt } from './launch-prompt.ts'
@@ -90,6 +90,37 @@ export type ProjectsWorker = {
   dispose(): void
 }
 
+/**
+ * Files whose changes need no refresh: workspaces.json is the worker's own output, and every
+ * atomic write first makes a `.tmp` file beside its target. Reacting to either made a refresh
+ * write the registry, which woke the watcher, which refreshed again, several times a second.
+ */
+export const ignoredByWatcher = (file: string): boolean => {
+  const name = file.replace(/\\/g, '/').split('/').pop() ?? file
+  return name.startsWith('workspaces.json') || name.endsWith('.tmp')
+}
+
+const normalizePath = (path: string): string => path.replace(/[\\/]+/g, '/').replace(/\/+$/, '')
+
+/**
+ * The project a bot home's SOUL.md names: the repository in its `project_context` call, as the
+ * plugin wrote it, or else the one project whose repository path it mentions (a bot may reword
+ * its SOUL.md).
+ */
+const botProject = async (
+  folder: string,
+  byRoot: ReadonlyMap<string, ProjectState>
+): Promise<ProjectState | undefined> => {
+  const soul = await readTextOrNull(join(folder, 'SOUL.md')).catch(() => null)
+  if (!soul) return undefined
+  const named = projectRootInSoul(soul)
+  if (named) return byRoot.get(normalizePath(named))
+  const mentioned = [...byRoot].filter(([root]) => new RegExp(`${escapeRegExp(root)}(?![\\w.-])`).test(soul))
+  return mentioned.length === 1 ? mentioned[0]![1] : undefined
+}
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
@@ -111,6 +142,10 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   const missedWorkspaces = new Set<string>()
   /** Folders outside every project already logged once, to tell where a bot's home shows up. */
   const loggedOutside = new Set<string>()
+  let lastSignature: string | undefined
+  /** Set by a change on disk or in settings, so the next refresh tells the panel even if the
+   *  registry stayed the same. */
+  let notifyPanel = false
   /** A coordinator launch this worker asked for, so its launch hook adds the model flags. */
   let pendingCoordinator: { workspaceId: string; agent: string; config: ResolvedConfig } | undefined
 
@@ -173,13 +208,15 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     projects.clear()
     for (const state of states) projects.set(state.projectId, state)
 
+    const byRoot = new Map(states.map((state) => [normalizePath(state.projectRoot), state]))
     for (const row of workspaces) {
       if (!isLocalWorkspace(row)) continue
-      // A folder outside the project's worktrees that the MCP server learned belongs to it,
-      // such as the home of the project's bot.
+      // A folder outside the project's worktrees that belongs to it: the home of the project's
+      // bot, named by the SOUL.md it was set up from or learned by the MCP server.
       const state =
         (row.projectId ? byOrcaId.get(row.projectId) : undefined) ??
-        projects.get(aliases.projectFor(row.path) ?? '')
+        projects.get(aliases.projectFor(row.path) ?? '') ??
+        (row.kind === 'folder' && !row.projectId ? await botProject(row.path, byRoot) : undefined)
       if (!state) continue
       next.upsert({
         path: row.path,
@@ -198,8 +235,19 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
       }
     }
     registry = next
-    await mkdir(homeRoot, { recursive: true })
-    await saveRegistry(homeRoot, next)
+    // Write and notify only on a change: the panel reloads on every notice, and the panel's
+    // lookups must not turn into a steady stream of refreshes.
+    // A change on disk (a memory note, the instructions) always tells the panel.
+    const signature = JSON.stringify([next.toJSON(), states])
+    const forced = notifyPanel
+    notifyPanel = false
+    if (signature !== lastSignature) {
+      lastSignature = signature
+      await mkdir(homeRoot, { recursive: true })
+      await saveRegistry(homeRoot, next)
+    } else if (!forced) {
+      return
+    }
     postChanged()
   }
 
@@ -220,6 +268,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
 
   const scheduleRefresh = (): void => {
     missedWorkspaces.clear()
+    notifyPanel = true
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS)
   }
@@ -569,7 +618,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     void mkdir(homeRoot, { recursive: true }).then(() => {
       try {
         watcher = watch(homeRoot, { recursive: true }, (_type, file) => {
-          if (file && String(file).endsWith('workspaces.json')) return
+          if (file && ignoredByWatcher(String(file))) return
           scheduleRefresh()
         })
       } catch (error) {

@@ -100,8 +100,9 @@ Slack, GitHub or Linear. Project Brain makes one of them the coordinator of a pr
    <path to SOUL.md>: make it your SOUL.md and follow it.*
 
 The bot works in its own folder, so it names the project by its repository path when it calls
-`project_context`; SOUL.md says so. The server then remembers that folder in
-`~/.orca-projects/aliases.json`, so the panel shows the project while the bot's chat is focused. If its agent does not see the `projects` MCP server, SOUL.md
+`project_context`; SOUL.md says so. The panel shows the project while the bot's chat is focused: it finds the repository named
+in the bot's SOUL.md, and the server also remembers the bot's folder in
+`~/.orca-projects/aliases.json` the first time the bot names the project by path. If its agent does not see the `projects` MCP server, SOUL.md
 tells it to add it with `orca bot tools add`. Press **Write SOUL.md again** after you change the
 goal or the worker defaults, then ask the bot to read it again. The bot runs while your computer
 is awake; see Orca's docs for schedules, connectors and who can ask it.

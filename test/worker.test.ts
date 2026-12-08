@@ -272,3 +272,36 @@ test('a bot home the MCP server learned shows its project in the panel', async (
   const saved = JSON.parse(await readFile(join(home, 'workspaces.json'), 'utf8'))
   assert.ok(saved.workspaces.some((row: any) => row.workspaceId === 'ws-bot' && row.projectId === projectId))
 })
+
+test('the watcher skips the registry and temporary files; an unchanged refresh writes nothing', async () => {
+  const { ignoredByWatcher } = await import('../src/worker.ts')
+  assert.equal(ignoredByWatcher('workspaces.json'), true)
+  assert.equal(ignoredByWatcher('workspaces.json.123.456.tmp'), true)
+  assert.equal(ignoredByWatcher('proj/memory/note.md.1.2.tmp'), true)
+  assert.equal(ignoredByWatcher('proj/memory/note.md'), false)
+  assert.equal(ignoredByWatcher('aliases.json'), false)
+
+  const { worker, home } = await setup()
+  const { stat } = await import('node:fs/promises')
+  const before = (await stat(join(home, 'workspaces.json'))).mtimeMs
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await worker.refresh()
+  assert.equal((await stat(join(home, 'workspaces.json'))).mtimeMs, before)
+})
+
+test("a bot home whose SOUL.md names the repository shows that project, with no alias yet", async () => {
+  const { requests, commands, repo, worker } = await setup(undefined, 'ws-bot')
+  await mkdir(`${repo}-bot`, { recursive: true })
+  await writeFile(join(`${repo}-bot`, 'SOUL.md'), `Coordinates Brain.\n\nCall \`project_context\` with \`{"action": "read", "path": "${repo}"}\` first.\n`)
+  await commands.get('projects.enable')!()
+  await worker.refresh()
+  assert.equal((await requests.get('project.state')!({})).project?.name, 'Brain')
+})
+
+test('a reworded SOUL.md that mentions only the repository path still maps', async () => {
+  const { requests, repo, worker } = await setup(undefined, 'ws-bot')
+  await mkdir(`${repo}-bot`, { recursive: true })
+  await writeFile(join(`${repo}-bot`, 'SOUL.md'), `Koordynuję projekt w ${repo}, zawsze z tą ścieżką.\n`)
+  await worker.refresh()
+  assert.equal((await requests.get('project.state')!({})).project?.name, 'Brain')
+})
