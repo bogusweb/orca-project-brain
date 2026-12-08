@@ -1,35 +1,100 @@
-# Project Brain for Orca
+<p align="center">
+  <img src="assets/icon.png" width="96" height="96" alt="Project Brain icon">
+</p>
 
-Projects for [Orca](https://orca.dev): shared instructions, file-based memory and project context
-for every agent Orca launches, in the spirit of Claude Projects. It works with any agent Orca
-runs and stays off until you turn it on for a project.
+<h1 align="center">Project Brain for Orca</h1>
 
-> Status: v0.1, tested on Orca 1.4.299 (macOS) with Claude Code. Tasks are tracked in
-> [issues](https://github.com/bogusweb/orca-project-brain/issues); test notes are in
-> [docs/spike.md](docs/spike.md).
+<p align="center">
+  <b>Give every agent in your project the same goal, rules and memory.</b><br>
+  Claude-Projects-style instructions, shared memory and a coordinator for <a href="https://orca.dev">Orca</a>.
+</p>
+
+<p align="center">
+  <img alt="Orca 1.4.276+" src="https://img.shields.io/badge/Orca-1.4.276%2B-5b4fd6">
+  <img alt="Works with any Orca agent" src="https://img.shields.io/badge/agents-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20any-24242a">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2e7d32">
+  <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-24242a">
+</p>
+
+<p align="center">
+  <img src="assets/cover.png" width="860" alt="Orca with the Project Brain panel open, showing a project's workspaces grouped by what their agents are doing">
+</p>
+
+## Why use it
+
+- **Stop repeating yourself.** Write the goal and team rules once. Every agent Orca starts in the
+  project gets them with its first prompt, in every worktree.
+- **Agents that remember.** Agents save what they learn (API conventions, flaky tests, release
+  steps) as small notes and read them back next time, so new threads start where the last ones ended.
+- **See what needs you.** One panel groups every workspace by what it needs: waiting on you,
+  working, ready for review, landing, idle or done.
+- **One coordinator, many workers.** Start a coordinator that plans the work and hands tasks to
+  agents, each in its own worktree, with the model and effort you choose.
+- **Any agent, your files.** Works with Claude Code, Codex and any agent Orca runs. Everything is
+  plain Markdown in `~/.orca-projects`, outside your repo, with no network calls and no telemetry.
+- **Opt-in.** Nothing changes in a project until you turn it on.
+
+## How it works
+
+<p align="center">
+  <img src="docs/images/how-it-works.svg" width="860" alt="Diagram: the project home (goal, instructions, memory notes, files) feeds Project Brain, which prepends a project-context block to the first prompt of every agent; agents save notes back through the project_context MCP tool">
+</p>
+
+<p align="center">
+  <img src="docs/images/demo.gif" width="860" alt="Demo: the Projects panel in Orca switches from Threads to Context and Memory and opens the api-conventions note; then a Claude agent launched in the storefront project receives a project-context block with the goal, instructions and memory index in front of its first prompt and answers from it">
+</p>
+
+## The panel
+
+<p align="center">
+  <img src="docs/images/panel-tabs.png" width="860" alt="The Projects panel's three tabs side by side: Threads, Context and Memory">
+</p>
+
+| Tab | What you do there |
+| --- | --- |
+| **Threads** | Start a coordinator and see every workspace grouped by what it needs. Press one to open it. |
+| **Context** | Edit the goal, check the instructions size, turn context for agents on or off. |
+| **Memory** | Filter, read and delete the notes agents saved. |
+
+<details>
+<summary>More screenshots</summary>
+
+| | |
+| --- | --- |
+| ![Threads tab in the full Orca window](assets/screenshots/01-threads.png) | ![Context tab](assets/screenshots/02-context.png) |
+| ![Memory tab](assets/screenshots/03-memory.png) | ![An open memory note](assets/screenshots/04-memory-note.png) |
+| ![Light theme](assets/screenshots/05-threads-light.png) | ![Turn on state](assets/screenshots/06-turn-on-light.png) |
+
+</details>
+
+## Quick start
+
+1. Install **Project Brain** from Orca's plugin catalog (Settings → Plugins).
+2. Open a project and press **Turn on** in the Projects panel (or run *Projects: Enable in this
+   project* from the palette).
+3. Write a one-line goal in **Context**, then add your team rules to `INSTRUCTIONS.md`.
+4. Start any agent. Its first prompt now begins with the project context, and it can save and
+   read notes with the `project_context` tool.
+5. Optional: press **Start a coordinator** in **Threads** to let one agent plan and hand out the
+   work. This needs orchestration turned on in Settings → Experimental.
 
 ## What it does
 
-- **Opt-in per project.** Nothing changes in a project until it is enabled.
-- **Project instructions.** `INSTRUCTIONS.md` (up to 16 000 characters) and the project goal are
-  put in front of the first prompt Orca sends to each agent session: a launch prompt, an
-  orchestration dispatch, an automation, or `orca terminal send`. Agents whose CLI takes the
-  launch prompt as an argument (Claude Code, Codex) get it in that argument, through
-  `agent.launch.before`, because Orca does not run `agent.prompt.before` for it. Later prompts in the same
-  session pass unchanged. Text you type into an agent yourself is never hooked by Orca; for
-  those sessions the MCP server tells the agent to read the context itself.
+- **Project instructions.** `INSTRUCTIONS.md` (up to 16 000 characters) and the goal go in front
+  of the first prompt Orca sends to each agent session: a launch prompt, an orchestration
+  dispatch, an automation or `orca terminal send`. Later prompts in the same session pass
+  unchanged. Text you type into an agent yourself is not hooked by Orca; for those sessions the
+  MCP server tells the agent to read the context itself.
 - **Memory.** One Markdown note per subject in `memory/`, with an index (`MEMORY.md`) that goes
-  into the same block. Agents read and write notes through the `project_context` MCP tool:
-  `read`, `memory_read`, `memory_save`, `memory_delete`. Limits: 200 notes, title 64
-  characters, description 150, content 8 KB.
-- **Projects panel.** One sidebar panel for the focused workspace's project, in three tabs:
-  **Threads** (start the coordinator, and an overview of every workspace grouped by what it
-  needs: waiting on you, working, ready for review, landing, idle, resolved), **Context** (goal,
-  instructions, on/off for agents, storage) and **Memory** (search, read and delete notes).
-- **Coordinator.** "Projects: Start coordinator" (or the panel) starts an agent in the
-  workspace with the project context and Orca's orchestration skill; it hands tasks to workers,
-  each in its own worktree. Agent, model and effort come from `project.json`. Needs
-  orchestration turned on in Settings → Experimental.
+  into the same block. Agents use the `project_context` MCP tool: `read`, `memory_read`,
+  `memory_save`, `memory_delete`. Limits: 200 notes, title 64 characters, description 150,
+  content 8 KB.
+- **Coordinator.** Starts an agent with the project context and Orca's orchestration skill; it
+  hands tasks to workers, each in its own worktree. Agent, model and effort come from
+  `project.json`.
+
+> Tested on Orca 1.4.299 (macOS) with Claude Code. Tasks are tracked in
+> [issues](https://github.com/bogusweb/orca-project-brain/issues).
 
 ## Turning it on
 
@@ -63,9 +128,9 @@ Palette commands (with a workspace open):
 The repository file takes the same keys except the coordinator's `model`, which stays local
 because it depends on each person's subscription. Unknown keys and wrong types are ignored.
 
-## Overview
+## Threads groups
 
-The Overview tab shows the workspaces of the focused project, grouped the way you act on them:
+The Threads tab shows the workspaces of the focused project, grouped the way you act on them:
 
 | Group | When |
 | --- | --- |

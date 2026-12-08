@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="360" viewBox="0 0 960 360" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="960" height="360" rx="16" fill="#111113"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#8b8b94"/></marker>
+  </defs>
+
+  <!-- project home -->
+  <rect x="32" y="40" width="268" height="280" rx="12" fill="#1b1b1f" stroke="#2e2e35"/>
+  <text x="52" y="74" fill="#f2f2f3" font-size="17" font-weight="600">Project home</text>
+  <text x="52" y="96" fill="#8b8b94" font-size="13">~/.orca-projects/&lt;project&gt;</text>
+  <g font-size="14" fill="#d6d6da">
+    <rect x="52" y="116" width="228" height="40" rx="8" fill="#24242a"/><text x="68" y="141">🎯  Goal</text>
+    <rect x="52" y="164" width="228" height="40" rx="8" fill="#24242a"/><text x="68" y="189">📄  INSTRUCTIONS.md</text>
+    <rect x="52" y="212" width="228" height="40" rx="8" fill="#24242a"/><text x="68" y="237">🧠  memory/ notes</text>
+    <rect x="52" y="260" width="228" height="40" rx="8" fill="#24242a"/><text x="68" y="285">📁  files/</text>
+  </g>
+
+  <!-- plugin -->
+  <rect x="364" y="96" width="232" height="168" rx="12" fill="#26215c" stroke="#5b4fd6"/>
+  <text x="480" y="134" fill="#ffffff" font-size="17" font-weight="600" text-anchor="middle">Project Brain</text>
+  <text x="480" y="166" fill="#c9c4ff" font-size="13" text-anchor="middle">prepends &lt;project-context&gt;</text>
+  <text x="480" y="186" fill="#c9c4ff" font-size="13" text-anchor="middle">to each agent's first prompt</text>
+  <rect x="396" y="206" width="168" height="34" rx="17" fill="#3a3290"/>
+  <text x="480" y="228" fill="#ffffff" font-size="13" text-anchor="middle">MCP: project_context</text>
+
+  <!-- agents -->
+  <rect x="660" y="40" width="268" height="280" rx="12" fill="#1b1b1f" stroke="#2e2e35"/>
+  <text x="680" y="74" fill="#f2f2f3" font-size="17" font-weight="600">Every agent Orca starts</text>
+  <text x="680" y="96" fill="#8b8b94" font-size="13">in any worktree of the project</text>
+  <g font-size="14" fill="#d6d6da">
+    <rect x="680" y="116" width="228" height="40" rx="8" fill="#24242a"/><text x="696" y="141">⭐  Coordinator</text>
+    <rect x="680" y="164" width="228" height="40" rx="8" fill="#24242a"/><text x="696" y="189">🤖  Claude Code</text>
+    <rect x="680" y="212" width="228" height="40" rx="8" fill="#24242a"/><text x="696" y="237">🤖  Codex</text>
+    <rect x="680" y="260" width="228" height="40" rx="8" fill="#24242a"/><text x="696" y="285">🤖  …any Orca agent</text>
+  </g>
+
+  <path d="M300 160 H356" stroke="#8b8b94" stroke-width="2" marker-end="url(#a)"/>
+  <path d="M596 160 H652" stroke="#8b8b94" stroke-width="2" marker-end="url(#a)"/>
+  <path d="M652 222 H604" stroke="#f28c38" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <path d="M364 222 H308" stroke="#f28c38" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <text x="480" y="300" fill="#f2a865" font-size="13" text-anchor="middle">agents save what they learn back to memory</text>
+</svg>
