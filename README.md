@@ -30,6 +30,9 @@
   working, ready for review, landing, idle or done.
 - **One coordinator, many workers.** Start a coordinator that plans the work and hands tasks to
   agents, each in its own worktree, with the model and effort you choose.
+- **A standing project bot.** Set up an Orca bot as the project's coordinator: Orca gives it a
+  chat, Needs you, workers, schedules and Slack, GitHub or Linear; Project Brain gives it the
+  project's goal, instructions and memory.
 - **Any agent, your files.** Works with Claude Code, Codex and any agent Orca runs. Everything is
   plain Markdown in `~/.orca-projects`, outside your repo, with no network calls and no telemetry.
 - **Opt-in.** Nothing changes in a project until you turn it on.
@@ -77,6 +80,30 @@
    read notes with the `project_context` tool.
 5. Optional: press **Start a coordinator** in **Threads** to let one agent plan and hand out the
    work. This needs orchestration turned on in Settings → Experimental.
+6. Optional: press **Set up** under **Project bot** in **Threads** for a coordinator that stays:
+   see [Project bot](#project-bot).
+
+## Project bot
+
+Orca's [bots](https://orca.dev/docs/bots) already do what a project coordinator needs: a chat,
+items under **Needs you**, workers in their own worktrees, schedules and events, and replies in
+Slack, GitHub or Linear. Project Brain makes one of them the coordinator of a project:
+
+1. In **Threads**, open **Project bot** and press **Set up** (or run **Projects: Set up project
+   bot**). The plugin writes `~/.orca-projects/<project>/bot/SOUL.md`: the project, its goal,
+   how to read its brain with `project_context`, and how to hand work to workers with the
+   project's defaults.
+2. In the sidebar's **Bots** section, select **+** → **New bot** → **Start from scratch**, name it
+   (the panel suggests *<project> coordinator*) and select **Create**.
+3. In the bot's settings, under **Project**, set **Bound project** to this project.
+4. In the bot's first chat, send the message the panel shows: *Set yourself up from
+   <path to SOUL.md>: make it your SOUL.md and follow it.*
+
+The bot works in its own folder, so it names the project by its repository path when it calls
+`project_context`; SOUL.md says so. If its agent does not see the `projects` MCP server, SOUL.md
+tells it to add it with `orca bot tools add`. Press **Write SOUL.md again** after you change the
+goal or the worker defaults, then ask the bot to read it again. The bot runs while your computer
+is awake; see Orca's docs for schedules, connectors and who can ask it.
 
 ## Move a project in
 
@@ -162,6 +189,7 @@ Palette commands (with a workspace open):
 - **Projects: Disable in this project** stops the injection; files stay on disk.
 - **Projects: Show instructions file** prints where the instructions live.
 - **Projects: Start coordinator** starts the coordinator in the focused workspace.
+- **Projects: Set up project bot** writes the project bot's SOUL.md and prints the steps left.
 
 `project.json` holds the whole configuration:
 
@@ -209,6 +237,7 @@ The project home is outside the repository, so an agent never commits memory by 
     memory/MEMORY.md     memory index (generated)
     memory/<name>.md     one note each
     files/               materials and thread results
+    bot/SOUL.md          starting point for the project bot
   inbox/                 bundles waiting to be imported (.zip or folders)
   backups/               the project home as it was before each import
   bin/server.mjs         the MCP server, copied here by the plugin

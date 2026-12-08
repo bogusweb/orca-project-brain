@@ -75,6 +75,11 @@
         "id": "projects.coordinator",
         "title": "Projects: Start coordinator",
         "when": "workspace"
+      },
+      {
+        "id": "projects.bot",
+        "title": "Projects: Set up project bot",
+        "when": "workspace"
       }
     ],
     "events": [

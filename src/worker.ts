@@ -23,12 +23,13 @@ import {
   readTextOrNull,
   updateLocalConfig
 } from './home.ts'
+import { botSetupSteps, buildBotSoul, suggestedBotName, writeBotSoul } from './bot.ts'
 import { describeImport, findBundles, importBundle, INBOX_FOLDER, type Bundle } from './import.ts'
 import { installServer } from './install.ts'
 import { rewriteLaunchPrompt } from './launch-prompt.ts'
 import { registerOverview } from './overview-worker.ts'
 import { BLOCK_OPEN, buildProjectBlock, prependBlock } from './prompt.ts'
-import type { NoteSummary, PanelState, ProjectView } from './protocol.ts'
+import type { BotSetup, NoteSummary, PanelState, ProjectView } from './protocol.ts'
 import { isLocalWorkspace, loadRegistry, saveRegistry, type WorkspaceRegistry } from './registry.ts'
 // @ts-ignore -- plain JavaScript shared with the MCP server
 import { deleteNote, listNotes, readNote } from '../mcp/memory.mjs'
@@ -448,6 +449,31 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     return `Started the ${agent} coordinator for ${project.name}.`
   }
 
+  /** Writes the project bot's SOUL.md and returns what the person does next in Orca. */
+  const prepareBot = async (): Promise<BotSetup | string> => {
+    const project = await activeProject()
+    if (typeof project === 'string') return project
+    if (!project.config.enabled) return `Turn Projects on in ${project.name} first.`
+    const paths = projectPaths(homeRoot, project.projectId)
+    const soul = buildBotSoul({
+      projectName: project.name,
+      goal: project.config.goal,
+      projectRoot: project.projectRoot,
+      homeRoot,
+      config: project.config,
+      coordinatorAgent: project.config.coordinator.agent ?? DEFAULT_COORDINATOR_AGENT
+    })
+    const soulPath = await writeBotSoul(paths, soul)
+    const botName = suggestedBotName(project.name)
+    orca.log(`wrote the ${project.name} bot's SOUL.md`)
+    return {
+      message: `Wrote the bot's starting point for ${project.name}: ${soulPath}`,
+      botName,
+      soulPath,
+      steps: botSetupSteps({ botName, soulPath, projectName: project.name })
+    }
+  }
+
   orca.panels?.handle?.('project.state' as never, (() => panelState()) as never)
   orca.panels?.handle?.('project.setEnabled' as never, (async ({ enabled }: { enabled: boolean }) => ({
     message: await setEnabled(enabled)
@@ -465,6 +491,12 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   orca.panels?.handle?.('coordinator.start' as never, (async ({ task }: { task?: string }) => ({
     message: await startCoordinator(task)
   })) as never)
+
+  orca.panels?.handle?.('bot.prepare' as never, (async () => {
+    const result = await prepareBot()
+    if (typeof result === 'string') throw new Error(result)
+    return result
+  }) as never)
 
   orca.panels?.handle?.('project.import' as never, (async ({ id }: { id: string }) => ({
     message: await runImport(String(id ?? ''))
@@ -484,6 +516,10 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   orca.commands.register('projects.disable', () => setEnabled(false))
   orca.commands.register('projects.instructions', () => showInstructions())
   orca.commands.register('projects.coordinator', () => startCoordinator())
+  orca.commands.register('projects.bot', async () => {
+    const result = await prepareBot()
+    return typeof result === 'string' ? result : `${result.message}\n${result.steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}`
+  })
   orca.settings?.onDidChange?.(() => scheduleRefresh())
   const overview = registerOverview(orca, { projectForWorkspace, refresh })
 
