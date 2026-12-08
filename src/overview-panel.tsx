@@ -95,14 +95,23 @@ export function setupOverview(ctx: PanelContext): void {
   void load()
 }
 
-/** A small round mark in a tone: the state of a thread or an agent. */
-function Dot({ tone, size = 8 }: { tone: Tone; size?: number }) {
-  return <Box width={size} height={size} radius="full" background={tone} border={tone} shrink={false} />
+/** A small solid mark in a tone: the state of a thread or an agent. Text, because a Box in a tone
+ *  draws only a tinted outline. */
+function Dot({ tone, size = 'sm' }: { tone: Tone; size?: 'xs' | 'sm' }) {
+  return (
+    <Text size={size} tone={tone === 'neutral' ? undefined : tone} muted={tone === 'neutral'}>
+      ●
+    </Text>
+  )
 }
 
 /** The coloured square in front of a group's name. */
 function Square({ tone }: { tone: Tone }) {
-  return <Box width={9} height={9} radius="sm" background={tone} border={tone} shrink={false} />
+  return (
+    <Text size="sm" tone={tone === 'neutral' ? undefined : tone} muted={tone === 'neutral'}>
+      ■
+    </Text>
+  )
 }
 
 /** One character at the end of a row: ! needs you, ● running, R ready, A auto-merge, D draft, M merged. */
@@ -148,15 +157,14 @@ function ProgressStrip({ current }: { current: Extract<OverviewSnapshot, { kind:
           ) : null}
         </Row>
       </Row>
-      <Box direction="row" gap="xs" height={6}>
+      <Box direction="row" gap="xs" height={4}>
         {progress.segments.map((segment) => (
           <Box
             key={segment.id}
             width={`${segment.share}%`}
-            height={6}
-            radius="sm"
+            height={4}
+            radius="full"
             background={GROUP_TONES[segment.id]}
-            border={GROUP_TONES[segment.id]}
           />
         ))}
       </Box>
@@ -190,7 +198,7 @@ function ThreadDetails({ thread }: { thread: Thread }) {
         ) : (
           thread.agents.map((agent) => (
             <Row key={agent.key} gap="xs" align="center">
-              <Dot tone={AGENT_TONES[agent.state]} size={6} />
+              <Dot tone={AGENT_TONES[agent.state]} size="xs" />
               <Text size="xs">{agentName(agent)}</Text>
               <Box grow minWidth={0}>
                 <Text size="xs" muted truncate>
@@ -232,24 +240,28 @@ function ThreadRow({ thread }: { thread: Thread }) {
       <Row gap="sm" align="center">
         <Box width={16} shrink={false} />
         <Dot tone={tone} />
-        <Box shrink minWidth={0} maxWidth="60%">
+        <Box grow minWidth={0}>
           <Text size="sm" truncate>
             <Link onPress={() => toggle(thread.workspaceId)}>{thread.name}</Link>
           </Text>
         </Box>
-        <Box grow minWidth={0}>
+        <Box shrink minWidth={0} maxWidth="38%">
           <Text size="xs" muted truncate>
             {thread.branch ?? ''}
           </Text>
         </Box>
         {thread.pr ? (
-          <Text size="xs" muted>
-            {`#${thread.pr.number}`}
-          </Text>
+          <Box shrink={false}>
+            <Text size="xs" muted>
+              {`#${thread.pr.number}`}
+            </Text>
+          </Box>
         ) : thread.activeAt && !active ? (
-          <Text size="xs" muted>
-            <RelativeTime at={thread.activeAt} format="duration" />
-          </Text>
+          <Box shrink={false}>
+            <Text size="xs" muted>
+              <RelativeTime at={thread.activeAt} format="duration" />
+            </Text>
+          </Box>
         ) : null}
         <Box width={12} shrink={false}>
           <Text size="xs" tone={tone === 'neutral' ? undefined : tone} muted={tone === 'neutral'}>
@@ -259,7 +271,7 @@ function ThreadRow({ thread }: { thread: Thread }) {
       </Row>
       {active && lead && !open ? (
         <Row gap="sm">
-          <Box width={34} shrink={false} />
+          <Box width={36} shrink={false} />
           <Box grow minWidth={0}>
             <Text size="xs" muted truncate>
               {`${agentName(lead)} · ${lead.title ?? thread.summary}`}
@@ -409,7 +421,10 @@ export function OverviewTab() {
       )}
       <Separator />
       <Text size="xs" muted>
-        Updated <RelativeTime at={current.updatedAt} /> · R ready · A auto-merge · D draft · M merged
+        Updated <RelativeTime at={current.updatedAt} />
+      </Text>
+      <Text size="xs" muted>
+        ! needs you · ● running · R ready · A landing · D draft · M merged
       </Text>
     </Stack>
   )
