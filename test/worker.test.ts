@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { projectIdFor, projectPaths } from '../src/home.ts'
 import { quotePosix, readLaunchPrompt } from '../src/launch-prompt.ts'
@@ -11,6 +11,8 @@ import { BLOCK_OPEN } from '../src/prompt.ts'
 import { createWorker } from '../src/worker.ts'
 
 type Handler = (...args: any[]) => any
+
+const botHome = (repo: string): string => join(dirname(repo), '.orca', 'bots', 'coordinator')
 
 const fakeOrca = (options: { repo: string; settings?: Record<string, unknown>; focused?: string }) => {
   const hooks = new Map<string, Handler>()
@@ -25,7 +27,7 @@ const fakeOrca = (options: { repo: string; settings?: Record<string, unknown>; f
       workspaces: [
         { id: 'ws-1', kind: 'worktree', name: 'feat', projectId: 'orca-p1', path: `${options.repo}-feat`, branch: 'feat', hostId: 'local' },
         { id: 'ws-ssh', kind: 'worktree', name: 'remote', projectId: 'orca-p1', path: '/srv/x', branch: 'x', hostId: 'ssh:box' },
-        { id: 'ws-bot', kind: 'folder', name: 'coordinator', projectId: null, path: `${options.repo}-bot`, hostId: 'local' }
+        { id: 'ws-bot', kind: 'folder', name: 'coordinator', projectId: null, path: botHome(options.repo), hostId: 'local' }
       ],
       truncated: false
     },
@@ -265,7 +267,7 @@ test('a bot home the MCP server learned shows its project in the panel', async (
   const { requests, worker, home, repo, commands } = await setup(undefined, 'ws-bot')
   await commands.get('projects.enable')!() // focused on the bot home: no project yet
   const projectId = projectIdFor({ id: 'orca-p1', name: 'Brain' })
-  await writeFile(join(home, 'aliases.json'), JSON.stringify({ version: 1, aliases: [{ path: `${repo}-bot`, projectId }] }))
+  await writeFile(join(home, 'aliases.json'), JSON.stringify({ version: 1, aliases: [{ path: botHome(repo), projectId }] }))
   await worker.refresh()
   const state = await requests.get('project.state')!({})
   assert.equal(state.project?.name, 'Brain')
@@ -291,17 +293,26 @@ test('the watcher skips the registry and temporary files; an unchanged refresh w
 
 test("a bot home whose SOUL.md names the repository shows that project, with no alias yet", async () => {
   const { requests, commands, repo, worker } = await setup(undefined, 'ws-bot')
-  await mkdir(`${repo}-bot`, { recursive: true })
-  await writeFile(join(`${repo}-bot`, 'SOUL.md'), `Coordinates Brain.\n\nCall \`project_context\` with \`{"action": "read", "path": "${repo}"}\` first.\n`)
+  await mkdir(botHome(repo), { recursive: true })
+  await writeFile(join(botHome(repo), 'SOUL.md'), `Coordinates Brain.\n\nCall \`project_context\` with \`{"action": "read", "path": "${repo}"}\` first.\n`)
   await commands.get('projects.enable')!()
   await worker.refresh()
-  assert.equal((await requests.get('project.state')!({})).project?.name, 'Brain')
+  const state = await requests.get('project.state')!({})
+  assert.equal(state.project?.name, 'Brain')
+  assert.deepEqual(state.project?.bot, { workspaceId: 'ws-bot', name: 'coordinator', path: botHome(repo) })
 })
 
 test('a reworded SOUL.md that mentions only the repository path still maps', async () => {
   const { requests, repo, worker } = await setup(undefined, 'ws-bot')
-  await mkdir(`${repo}-bot`, { recursive: true })
-  await writeFile(join(`${repo}-bot`, 'SOUL.md'), `Koordynuję projekt w ${repo}, zawsze z tą ścieżką.\n`)
+  await mkdir(botHome(repo), { recursive: true })
+  await writeFile(join(botHome(repo), 'SOUL.md'), `Koordynuję projekt w ${repo}, zawsze z tą ścieżką.\n`)
   await worker.refresh()
   assert.equal((await requests.get('project.state')!({})).project?.name, 'Brain')
+})
+
+test('the panel names the project bot once its home maps to the project', async () => {
+  const { isBotHome } = await import('../src/worker.ts')
+  assert.equal(isBotHome('/Users/p/.orca/bots/store-coordinator'), true)
+  assert.equal(isBotHome('/Users/p/.orca/bots'), false)
+  assert.equal(isBotHome('/Users/p/projects/store'), false)
 })
