@@ -1,0 +1,72 @@
+{
+  "$schema": "https://orca.dev/schemas/orca-plugin.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "project-brain",
+  "name": "Project Brain",
+  "version": "0.1.0",
+  "description": "Projects for Orca: shared instructions, file-based memory and project context for every agent Orca launches. Opt-in per project.",
+  "author": {
+    "name": "bogusweb",
+    "url": "https://github.com/bogusweb"
+  },
+  "repository": "https://github.com/bogusweb/orca-project-brain",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "commands": [
+      {
+        "id": "projects.enable",
+        "title": "Projects: Enable in this project",
+        "when": "workspace"
+      },
+      {
+        "id": "projects.disable",
+        "title": "Projects: Disable in this project",
+        "when": "workspace"
+      },
+      {
+        "id": "projects.instructions",
+        "title": "Projects: Show instructions file",
+        "when": "workspace"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before"
+      },
+      {
+        "event": "agent.prompt.before"
+      }
+    ],
+    "settings": [
+      {
+        "key": "enableByDefault",
+        "title": "Enable in new projects",
+        "description": "Turn Projects on for projects that neither .orca/projects.json nor the local project.json configure.",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}
