@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   classify,
+  filterThreads,
   groupThreads,
+  repoFromUrl,
+  summarizeProgress,
   pickPullRequest,
   summarize,
   type AgentInfo,
@@ -100,4 +103,59 @@ test('an open pull request stands for its branch over older closed ones', () => 
   assert.equal(pickPullRequest([closed, pr({ number: 3 })])!.number, 3)
   assert.equal(pickPullRequest([closed, merged])!.number, 2)
   assert.equal(pickPullRequest([]), null)
+})
+
+test('repoFromUrl reads owner/name from a pull request URL', () => {
+  assert.equal(repoFromUrl('https://github.com/acme/web/pull/12'), 'acme/web')
+  assert.equal(repoFromUrl('https://example.com/nope'), null)
+})
+
+test('threads carry when they were last active and when their run began', () => {
+  const groups = groupThreads([
+    thread({ workspaceId: 'a', agents: [agent('working', { since: 50 }), agent('done', { key: 'd', since: 90 })] }),
+    thread({ workspaceId: 'b', agents: [] })
+  ])
+  const working = groups.find((group) => group.id === 'working')!.threads[0]!
+  assert.equal(working.activeAt, 90)
+  assert.equal(working.startedAt, 50)
+  const idle = groups.find((group) => group.id === 'idle')!.threads[0]!
+  assert.equal(idle.activeAt, null)
+  assert.equal(idle.startedAt, null)
+})
+
+test('summarizeProgress counts resolved threads, live agents and fills the bar to 100', () => {
+  const groups = groupThreads([
+    thread({ workspaceId: 'a', agents: [agent('working')] }),
+    thread({ workspaceId: 'b', agents: [agent('blocked')] }),
+    thread({ workspaceId: 'c', branch: 'c', pr: pr({ state: 'MERGED' }) }),
+    thread({ workspaceId: 'd' })
+  ])
+  const progress = summarizeProgress(groups)
+  assert.equal(progress.total, 4)
+  assert.equal(progress.resolved, 1)
+  assert.equal(progress.percent, 25)
+  assert.equal(progress.workingAgents, 1)
+  assert.equal(progress.waitingAgents, 1)
+  assert.deepEqual(progress.segments.map((segment) => segment.id), ['waiting', 'working', 'idle', 'resolved'])
+  assert.equal(progress.segments.reduce((sum, segment) => sum + segment.share, 0), 100)
+
+  const thirds = summarizeProgress(
+    groupThreads([thread({ workspaceId: 'a', agents: [agent('working')] }), thread({ workspaceId: 'b' }), thread({ workspaceId: 'c', pr: pr({ state: 'CLOSED' }) })])
+  )
+  assert.equal(thirds.segments.reduce((sum, segment) => sum + segment.share, 0), 100)
+  assert.equal(summarizeProgress(groupThreads([])).percent, 0)
+})
+
+test('filterThreads keeps threads that match every word, in name, branch, PR or agent', () => {
+  const groups = groupThreads([
+    thread({ workspaceId: 'a', name: 'Dark mode', branch: 'feat/dark', agents: [agent('working', { agent: 'codex' })] }),
+    thread({ workspaceId: 'b', name: 'Search docs', branch: 'feat/search', pr: pr({ number: 18, title: 'Docs search' }) })
+  ])
+  const names = (query: string) =>
+    filterThreads(groups, query).flatMap((group) => group.threads.map((item) => item.workspaceId))
+  assert.deepEqual(names(''), ['a', 'b'])
+  assert.deepEqual(names('dark codex'), ['a'])
+  assert.deepEqual(names('#18'), ['b'])
+  assert.deepEqual(names('feat'), ['a', 'b'])
+  assert.deepEqual(names('nothing'), [])
 })

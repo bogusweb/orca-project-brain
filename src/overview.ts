@@ -49,7 +49,14 @@ export type ThreadInput = {
   pr: PullRequestInfo | null
 }
 
-export type Thread = ThreadInput & { group: GroupId; summary: string }
+export type Thread = ThreadInput & {
+  group: GroupId
+  summary: string
+  /** Latest activity of the workspace or any of its agents, ms since the epoch; null when unknown. */
+  activeAt: number | null
+  /** When its current run began: the earliest state change of an agent still at work. */
+  startedAt: number | null
+}
 
 export type PrStatus =
   | { kind: 'ok' }
@@ -62,6 +69,8 @@ export type OverviewSnapshot =
       kind: 'project'
       projectName: string
       groups: { id: GroupId; label: string; threads: Thread[] }[]
+      /** `owner/name` from the project's pull requests, when GitHub answered with any. */
+      repo: string | null
       prStatus: PrStatus
       updatedAt: number
     }
@@ -130,6 +139,11 @@ const lastActivity = (thread: ThreadInput): number => {
   return Math.max(thread.status?.lastActivityAt ?? 0, ...fromAgents, 0)
 }
 
+const runStart = (thread: ThreadInput): number | null => {
+  const busy = thread.agents.filter((agent) => agent.state !== 'done' && agent.since)
+  return busy.length ? Math.min(...busy.map((agent) => agent.since!)) : null
+}
+
 /** Every group in order, empty ones included; the most recently active workspace first. */
 export const groupThreads = (
   inputs: readonly ThreadInput[]
@@ -139,7 +153,14 @@ export const groupThreads = (
   const sorted = [...inputs].sort((a, b) => lastActivity(b) - lastActivity(a))
   for (const input of sorted) {
     const group = classify(input)
-    byId.get(group)!.threads.push({ ...input, group, summary: summarize(input, group) })
+    const activeAt = lastActivity(input) || null
+    byId.get(group)!.threads.push({
+      ...input,
+      group,
+      summary: summarize(input, group),
+      activeAt,
+      startedAt: runStart(input)
+    })
   }
   return groups
 }
@@ -152,4 +173,90 @@ export const pickPullRequest = (
   const open = candidates.find((pr) => pr.state === 'OPEN')
   if (open) return open
   return [...candidates].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!
+}
+
+/** The colour each group, and each agent state, is drawn in: the dots, the bar and the counts. */
+export const GROUP_TONES: Record<GroupId, 'warning' | 'accent' | 'success' | 'neutral'> = {
+  waiting: 'warning',
+  working: 'accent',
+  ready: 'success',
+  landing: 'success',
+  idle: 'neutral',
+  resolved: 'neutral'
+}
+
+export const AGENT_TONES: Record<AgentState, 'warning' | 'accent' | 'neutral'> = {
+  blocked: 'warning',
+  waiting: 'warning',
+  working: 'accent',
+  done: 'neutral'
+}
+
+/** `owner/name` from a GitHub pull request URL, or null for anything else. */
+export const repoFromUrl = (url: string): string | null => {
+  const match = /^https:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/.exec(url)
+  return match ? match[1]! : null
+}
+
+export type ProgressSummary = {
+  total: number
+  resolved: number
+  /** Whole percent of threads resolved. */
+  percent: number
+  /** Each non-empty group's share of all threads, in group order; the shares add up to 100. */
+  segments: { id: GroupId; label: string; count: number; share: number }[]
+  workingAgents: number
+  waitingAgents: number
+}
+
+/** The strip above the groups: how far the project is, and what its agents are doing now. */
+export const summarizeProgress = (
+  groups: readonly { id: GroupId; label: string; threads: readonly Thread[] }[]
+): ProgressSummary => {
+  const total = groups.reduce((sum, group) => sum + group.threads.length, 0)
+  const resolved = groups.find((group) => group.id === 'resolved')?.threads.length ?? 0
+  const filled = groups.filter((group) => group.threads.length > 0)
+  const shares = filled.map((group) => Math.floor((group.threads.length / Math.max(total, 1)) * 100))
+  // Hand the rounding leftover to the largest group, so the bar always fills its width.
+  const leftover = 100 - shares.reduce((sum, share) => sum + share, 0)
+  if (filled.length > 0) {
+    const largest = shares.indexOf(Math.max(...shares))
+    shares[largest]! += leftover
+  }
+  const agents = groups.flatMap((group) => group.threads.flatMap((thread) => thread.agents))
+  return {
+    total,
+    resolved,
+    percent: total ? Math.round((resolved / total) * 100) : 0,
+    segments: filled.map((group, index) => ({
+      id: group.id,
+      label: group.label,
+      count: group.threads.length,
+      share: shares[index]!
+    })),
+    workingAgents: agents.filter((agent) => agent.state === 'working').length,
+    waitingAgents: agents.filter((agent) => needsPerson(agent.state)).length
+  }
+}
+
+const SEARCHED = (thread: Thread): string =>
+  [thread.name, thread.branch, thread.summary, thread.pr ? `#${thread.pr.number} ${thread.pr.title}` : '']
+    .concat(thread.agents.map((agent) => `${agent.title ?? ''} ${agent.agent ?? ''}`))
+    .join(' ')
+    .toLowerCase()
+
+/** Threads whose name, branch, summary, pull request or agents contain every word of `query`. */
+export const filterThreads = <G extends { threads: readonly Thread[] }>(
+  groups: readonly G[],
+  query: string
+): G[] => {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return [...groups]
+  return groups.map((group) => ({
+    ...group,
+    threads: group.threads.filter((thread) => {
+      const text = SEARCHED(thread)
+      return words.every((word) => text.includes(word))
+    })
+  }))
 }
