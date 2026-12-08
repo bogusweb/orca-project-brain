@@ -41,7 +41,7 @@ const snapshot = atom<OverviewSnapshot | null>(null)
 const loading = atom(false)
 const failure = atom<string | null>(null)
 const query = atom('')
-const expanded = atom<string | null>(null)
+const expanded = atom<string | null>('overview.expanded', null, { persist: 'workspace' })
 /** Groups the person folded or unfolded, kept per workspace. */
 const folded = atom<Partial<Record<GroupId, boolean>>>('overview.groups', {}, { persist: 'workspace' })
 
