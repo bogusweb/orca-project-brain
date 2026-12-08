@@ -204,3 +204,33 @@ test('a launch prompt that only mentions the tag still gets the block, once', as
   assert.ok(sent.endsWith('Do you see <project-context>?'))
   assert.equal((await prompt('t-q', 'again')).prompt, 'again')
 })
+
+test('turning on imports the one bundle for this project; the panel lists and imports by id', async () => {
+  const { commands, requests, home, repo, paths } = await setup()
+  await mkdir(join(repo, '.git'), { recursive: true })
+  await writeFile(join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/brain.git\n')
+  const bundle = join(home, 'inbox', 'brain')
+  await mkdir(join(bundle, 'memory'), { recursive: true })
+  await writeFile(join(bundle, 'bundle.json'), JSON.stringify({ repository: 'acme/brain', name: 'Brain export' }))
+  await writeFile(join(bundle, 'INSTRUCTIONS.md'), 'Imported rules.')
+  await writeFile(join(bundle, 'memory', 'deploy.md'), '---\ntitle: Deploy\ndescription: Read before deploying.\nupdated: x\n---\nRun it.\n')
+
+  const before = await requests.get('project.state')!({})
+  assert.deepEqual(before.project.imports.map((b: any) => [b.id, b.matches, b.notes]), [['brain', true, 1]])
+
+  const message = await commands.get('projects.enable')!()
+  assert.match(message, /Imported instructions, 1 notes into Brain/)
+  assert.equal(await readFile(paths.instructions, 'utf8'), 'Imported rules.')
+
+  const after = await requests.get('project.state')!({})
+  assert.deepEqual(after.project.imports, [])
+  assert.equal(after.project.notes.length, 1)
+
+  await mkdir(join(home, 'inbox', 'second'), { recursive: true })
+  await writeFile(join(home, 'inbox', 'second', 'bundle.json'), JSON.stringify({ path: repo }))
+  await writeFile(join(home, 'inbox', 'second', 'INSTRUCTIONS.md'), 'Second rules.')
+  const imported = await requests.get('project.import')!({ id: 'second' })
+  assert.match(imported.message, /Imported instructions into Brain/)
+  assert.equal(await readFile(paths.instructions, 'utf8'), 'Second rules.')
+  assert.match((await requests.get('project.import')!({ id: 'gone' })).message, /no longer in the inbox/)
+})

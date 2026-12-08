@@ -9,6 +9,7 @@ import {
   Button,
   Callout,
   Code,
+  CodeView,
   Collapsible,
   EmptyState,
   IconButton,
@@ -20,6 +21,7 @@ import {
   on,
   plugin,
   Progress,
+  RadioGroup,
   read,
   RelativeTime,
   Row,
@@ -35,8 +37,9 @@ import {
 } from 'orca'
 import type { OrcaNode } from 'orca'
 import './protocol'
-import type { NoteSummary, PanelState, ProjectView } from './protocol'
+import type { NoteSummary, PanelState, PendingImport, ProjectView } from './protocol'
 import { OverviewTab, setupOverview } from './overview-panel'
+import { BUNDLE_PROMPT } from './import-prompt'
 
 const INSTRUCTIONS_LIMIT = 16_000
 
@@ -47,6 +50,7 @@ const openNote = atom<(NoteSummary & { content: string }) | null>(null)
 const noteFilter = atom('')
 const coordinatorTask = atom('')
 const busy = atom(false)
+const chosenImport = atom<string | null>(null)
 const tab = atom('projects.tab', 'threads', { persist: 'workspace' })
 
 const ENABLED_BY = {
@@ -75,6 +79,13 @@ async function run(action: () => Promise<{ message: string }>): Promise<void> {
     await load()
   }
 }
+
+const importBundle = (id: string) =>
+  run(async () => {
+    const result = await plugin.request('project.import', { id })
+    set(chosenImport, null)
+    return result
+  })
 
 const toggle = (enabled: boolean) => run(() => plugin.request('project.setEnabled', { enabled }))
 
@@ -166,6 +177,82 @@ function StatusLine() {
         <IconButton icon="close" label="Dismiss" size="xs" variant="ghost" onPress={() => set(status, null)} />
       </Row>
     </Callout>
+  )
+}
+
+const importSummary = (pending: PendingImport): string =>
+  [
+    pending.instructions ? 'instructions' : null,
+    pending.notes ? `${pending.notes} notes` : null,
+    pending.files ? `${pending.files} files` : null,
+    pending.config ? 'settings' : null
+  ]
+    .filter(Boolean)
+    .join(', ') || 'an empty bundle'
+
+const bundleLabel = (pending: PendingImport): string =>
+  `${pending.name}${pending.kind === 'zip' ? ' (zip)' : ''}`
+
+/** Bundles waiting in ~/.orca-projects/inbox: pick one and import it. */
+function ImportCallout({ project }: { project: ProjectView }) {
+  const bundles = project.imports
+  if (bundles.length === 0) return null
+  const matching = bundles.filter((bundle) => bundle.matches)
+  const chosen = read(chosenImport) ?? (matching[0] ?? bundles[0])!.id
+  const selected = bundles.find((bundle) => bundle.id === chosen) ?? bundles[0]!
+  return (
+    <Callout tone="accent" icon="download" title={bundles.length === 1 ? 'Project brain ready to import' : `${bundles.length} project brains ready to import`}>
+      <Stack gap="sm">
+        {bundles.length > 1 ? (
+          <RadioGroup
+            label="Bundle to import"
+            labelHidden
+            value={selected.id}
+            options={bundles.map((bundle) => ({
+              value: bundle.id,
+              label: bundleLabel(bundle),
+              description: `${importSummary(bundle)}${bundle.matches ? '' : ' · for another project'}`
+            }))}
+            onChange={(value) => set(chosenImport, value)}
+          />
+        ) : (
+          <Text size="sm">{`${bundleLabel(selected)}: ${importSummary(selected)}.`}</Text>
+        )}
+        {!selected.matches ? (
+          <Text size="xs" muted>
+            Its bundle.json names another project. Import it only if it is meant for this one.
+          </Text>
+        ) : null}
+        {project.enabled ? (
+          <Row justify="start">
+            <Button variant="solid" tone="accent" size="sm" icon="download" disabled={read(busy)} onPress={() => void importBundle(selected.id)}>
+              Import
+            </Button>
+          </Row>
+        ) : (
+          <Text size="xs" muted>
+            {matching.length === 1
+              ? 'Turning on imports it. The current project home is backed up first.'
+              : 'Turn on first, then pick the bundle to import.'}
+          </Text>
+        )}
+      </Stack>
+    </Callout>
+  )
+}
+
+/** How to get a project from Claude (or another assistant) into the inbox. */
+function ImportHelp({ project }: { project: ProjectView }) {
+  return (
+    <Section title="Import a project brain">
+      <Text size="xs" muted>
+        Put a bundle (a .zip or a folder with bundle.json) in <Code>{shortPath(project.inboxPath)}</Code>.
+        It shows up above the tabs; nothing is imported until you press Import.
+      </Text>
+      <Collapsible title="Make a bundle with Claude" description="Paste this prompt in the project you want to move">
+        <CodeView code={BUNDLE_PROMPT} language="markdown" label="Prompt" wrap maxHeight="md" />
+      </Collapsible>
+    </Section>
   )
 }
 
@@ -285,6 +372,8 @@ function ContextTab({ project }: { project: ProjectView }) {
         </Text>
       </Section>
 
+      <ImportHelp project={project} />
+
       <Section title="Storage">
         <KeyValue
           items={[
@@ -389,6 +478,7 @@ export default function Panel() {
     <Stack gap="md">
       <Header project={project} />
       <StatusLine />
+      <ImportCallout project={project} />
       {project.enabled ? (
         <Tabs label="Project sections" value={read(tab)} onChange={(value) => set(tab, value)}>
           <Tab value="threads" label="Threads">
