@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { projectIdFor, projectPaths } from '../src/home.ts'
+import { quotePosix, readLaunchPrompt } from '../src/launch-prompt.ts'
 import { BLOCK_OPEN } from '../src/prompt.ts'
 import { createWorker } from '../src/worker.ts'
 
@@ -37,7 +38,8 @@ const fakeOrca = (options: { repo: string; settings?: Record<string, unknown>; f
         if (method === 'agent.launch') {
           launches.push(params)
           const decision = hooks.get('agent.launch.before')!(
-            { agent: params.agent, workspaceId: params.workspaceId, terminalId: 't-coord', command: params.agent, env: {} },
+            // As Orca does for argv agents: the prompt rides in the command, the id is repoId::path.
+            { agent: params.agent, workspaceId: `repo-1::${options.repo}-feat`, terminalId: 't-coord', command: `${params.agent} -- ${quotePosix(params.prompt)}`, env: {} },
             (event: unknown) => event
           )
           launches.push(decision)
@@ -151,10 +153,38 @@ test('the panel sees the project, its notes, and can start the coordinator', asy
   const started = await requests.get('coordinator.start')!({ task: 'Plan P3' })
   assert.match(started.message, /claude coordinator/)
   assert.match(launches[0].prompt, /Project goal: Ship v1[\s\S]*## Your role[\s\S]*Plan P3/)
-  assert.equal(launches[1].command, 'claude --model opus')
+  assert.ok(launches[1].command.startsWith('claude --model opus -- '), launches[1].command)
+  const sent = readLaunchPrompt(launches[1].command)!.prompt
+  assert.equal(sent.split(BLOCK_OPEN).length, 2, 'one block, not two')
+  assert.ok(sent.endsWith('Greet the person in one line and ask what to work on.') || sent.includes('Plan P3'))
   // The coordinator's own first prompt is not wrapped a second time.
   assert.equal((await prompt('t-coord', 'hi')).prompt, 'hi')
 
   await requests.get('memory.delete')!({ name: 'style' })
   assert.deepEqual((await requests.get('project.state')!({})).project.notes, [])
+})
+
+test('a launch prompt in the command gets the block; ids may be repoId::path or ~ paths', async () => {
+  const { commands, hooks, prompt, paths, repo } = await setup()
+  await commands.get('projects.enable')!()
+  await writeFile(paths.instructions, 'Say BANAN first.')
+  await commands.get('projects.enable')!()
+  const launch = (workspaceId: string, terminalId: string, command: string) =>
+    hooks.get('agent.launch.before')!({ agent: 'claude', workspaceId, terminalId, command, env: {} }, (e: unknown) => e)
+
+  const decided = launch(`repo-1::${repo}-feat`, 't-argv', `claude --verbose -- ${quotePosix("what's \\ up?")}`)
+  const sent = readLaunchPrompt(decided.command)!
+  assert.match(sent.prompt, /^<project-context>[\s\S]*Say BANAN first\.[\s\S]*<\/project-context>\n\nwhat's \\ up\?$/)
+  assert.ok(decided.command.startsWith('claude --verbose -- '))
+  // Later prompts in that terminal pass unchanged.
+  assert.equal((await prompt('t-argv', 'next')).prompt, 'next')
+
+  // No prompt in the command (stdin agents): the first prompt hook adds it instead.
+  const plain = launch(`repo-1::${repo}-feat`, 't-stdin', 'aider')
+  assert.equal(plain.command, 'aider')
+  assert.match((await prompt('t-stdin')).prompt, /Say BANAN/)
+
+  // An id the registry does not know is not cached: the terminal.list lookup still runs.
+  launch('other::/nowhere', 't-found', 'claude')
+  assert.match((await prompt('t-found')).prompt, /Say BANAN/)
 })

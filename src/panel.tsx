@@ -260,7 +260,7 @@ export default function Panel() {
         <Tab value="memory" label="Memory" icon="book">
           <MemoryTab />
         </Tab>
-        <Tab value="coordinator" label="Coordinator" icon="agent">
+        <Tab value="coordinator" label="Lead" icon="agent">
           <CoordinatorTab />
         </Tab>
       </Tabs>

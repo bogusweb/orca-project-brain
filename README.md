@@ -13,7 +13,9 @@ runs and stays off until you turn it on for a project.
 - **Opt-in per project.** Nothing changes in a project until it is enabled.
 - **Project instructions.** `INSTRUCTIONS.md` (up to 16 000 characters) and the project goal are
   put in front of the first prompt Orca sends to each agent session: a launch prompt, an
-  orchestration dispatch, an automation, or `orca terminal send`. Later prompts in the same
+  orchestration dispatch, an automation, or `orca terminal send`. Agents whose CLI takes the
+  launch prompt as an argument (Claude Code, Codex) get it in that argument, through
+  `agent.launch.before`, because Orca does not run `agent.prompt.before` for it. Later prompts in the same
   session pass unchanged. Text you type into an agent yourself is never hooked by Orca; for
   those sessions the MCP server tells the agent to read the context itself.
 - **Memory.** One Markdown note per subject in `memory/`, with an index (`MEMORY.md`) that goes
@@ -111,8 +113,9 @@ through `workspaces.json`.
 | `agent:read` | Hear agent state changes for the Overview |
 | `workspace:write` | Open a workspace when you press it in the Overview |
 
-Hooks: `agent.launch.before` (remembers which workspace a terminal belongs to, and adds the
-model flags only to the coordinator launch you started) and `agent.prompt.before` (adds the project block). Both pass the event unchanged on
+Hooks: `agent.launch.before` (remembers which workspace a terminal belongs to, puts the project
+block in front of a launch prompt carried in the command, and adds model flags only to the
+coordinator launch you started) and `agent.prompt.before` (adds the project block). Both pass the event unchanged on
 any error. Local workspaces only: SSH, WSL and `runtime:` hosts are left alone.
 
 MCP server `projects`: runs `node` with the installed `server.mjs`; it reads and writes only

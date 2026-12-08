@@ -1,5 +1,23 @@
 {
   "extends": "./.orca/types/tsconfig.json",
-  "compilerOptions": { "allowImportingTsExtensions": true, "noEmit": true },
-  "include": ["src", "test"]
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "typeRoots": [
+      "./.orca/types",
+      "./node_modules/@types"
+    ],
+    "types": [
+      "orca",
+      "orca-frame",
+      "orca-worker",
+      "orca-services",
+      "orca-testing",
+      "node"
+    ]
+  },
+  "include": [
+    "src",
+    "test"
+  ]
 }
