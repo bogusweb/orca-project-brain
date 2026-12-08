@@ -3,6 +3,7 @@
 
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { GOAL_MAX_LENGTH, resolveConfig, type ResolvedConfig } from './config.ts'
 import {
@@ -22,8 +23,9 @@ import {
   updateLocalConfig
 } from './home.ts'
 import { installServer } from './install.ts'
+import { rewriteLaunchPrompt } from './launch-prompt.ts'
 import { registerOverview } from './overview-worker.ts'
-import { buildProjectBlock, prependBlock } from './prompt.ts'
+import { BLOCK_OPEN, buildProjectBlock, prependBlock } from './prompt.ts'
 import type { NoteSummary, PanelState, ProjectView } from './protocol.ts'
 import { isLocalWorkspace, loadRegistry, saveRegistry, type WorkspaceRegistry } from './registry.ts'
 // @ts-ignore -- plain JavaScript shared with the MCP server
@@ -191,8 +193,22 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     refreshTimer = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS)
   }
 
+  /**
+   * Hooks name a workspace as `<repoId>::<path>` (Orca's worktree id), while `workspace.list`,
+   * `workspace.readContext` and workspaces.json use another id. Accept either; the path wins.
+   */
+  const resolveWorkspaceId = (raw: string | null | undefined): string | undefined => {
+    if (!raw || !registry) return undefined
+    if (registry.byWorkspaceId(raw)) return raw
+    const separator = raw.indexOf('::')
+    if (separator < 0) return undefined
+    const path = raw.slice(separator + 2).replace(/^~(?=$|[\\/])/, homedir())
+    return registry.byPath(path)?.workspaceId
+  }
+
   const projectForWorkspace = (workspaceId: string): ProjectState | undefined => {
-    const entry = registry?.byWorkspaceId(workspaceId)
+    const resolved = resolveWorkspaceId(workspaceId)
+    const entry = resolved ? registry?.byWorkspaceId(resolved) : undefined
     return entry ? projects.get(entry.projectId) : undefined
   }
 
@@ -230,28 +246,49 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     const project = workspaceId ? projectForWorkspace(workspaceId) : undefined
     if (!project?.config.enabled || !project.block) return pass()
     injectedTerminals.add(event.terminalId)
-    const changed = { ...event, prompt: prependBlock(event.prompt, project.block) }
+    const prompt = prependBlock(event.prompt, project.block)
+    if (prompt === event.prompt) return pass()
+    orca.log(`added the ${project.name} context to a prompt (${event.inputKind})`)
+    const changed = { ...event, prompt }
     return next ? next(changed) : changed
   }
 
   const onLaunch = (event: LaunchEvent, next: Next<LaunchEvent>): unknown => {
-    if (event.terminalId && event.workspaceId) {
-      terminalWorkspace.set(event.terminalId, event.workspaceId)
+    const workspaceId = resolveWorkspaceId(event.workspaceId)
+    if (event.terminalId) {
       // A new agent in a reused terminal is a new session.
       injectedTerminals.delete(event.terminalId)
+      // Only ids we can resolve are remembered; an unknown one would hide the terminal.list lookup.
+      if (workspaceId) terminalWorkspace.set(event.terminalId, workspaceId)
     }
+    let command = event.command
+
     const pending = pendingCoordinator
-    if (pending && pending.workspaceId === event.workspaceId && pending.agent === event.agent) {
+    if (pending && pending.workspaceId === workspaceId && pending.agent === event.agent) {
       pendingCoordinator = undefined
-      // The coordinator's prompt already holds the project block.
-      if (event.terminalId) injectedTerminals.add(event.terminalId)
-      const command = withModelFlags(event.command, event.agent, pending.config.coordinator)
-      if (command !== event.command) {
-        const changed = { ...event, command }
-        return next ? next(changed) : changed
-      }
+      command = withModelFlags(command, event.agent, pending.config.coordinator)
     }
-    return next ? next(event) : undefined
+
+    const project = workspaceId ? projectForWorkspace(workspaceId) : undefined
+    if (project?.config.enabled && project.block) {
+      let carriesBlock = false
+      const withBlock = rewriteLaunchPrompt(command, (prompt) => {
+        // A prompt that starts with the block already has it (the coordinator's own prompt);
+        // one that only mentions the tag does not.
+        carriesBlock = true
+        return prompt.startsWith(BLOCK_OPEN) ? prompt : `${project.block}\n\n${prompt}`
+      })
+      if (withBlock !== command) {
+        orca.log(`added the ${project.name} context to the ${event.agent} launch prompt`)
+        command = withBlock
+      }
+      // The launch prompt carries the block: later prompts in this terminal pass unchanged.
+      if (event.terminalId && carriesBlock) injectedTerminals.add(event.terminalId)
+    }
+
+    if (command === event.command) return next ? next(event) : undefined
+    const changed = { ...event, command }
+    return next ? next(changed) : changed
   }
 
   const activeWorkspace = async (): Promise<

@@ -12,6 +12,43 @@
   },
   "repository": "https://github.com/bogusweb/orca-project-brain",
   "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Orca with the Project Brain panel open on a storefront project: agents grouped into Waiting on you, Working and Idle."
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshots/01-threads.png",
+      "alt": "Threads tab: the project's workspaces grouped by what their agents are doing, with a button to start a coordinator.",
+      "caption": "Threads: every workspace of the project, grouped by what needs you."
+    },
+    {
+      "path": "assets/screenshots/02-context.png",
+      "alt": "Context tab: the project goal, the instructions file with its size, the switch that adds context to agents, and where the files live.",
+      "caption": "Context: goal, instructions and the switch that adds them to every agent."
+    },
+    {
+      "path": "assets/screenshots/03-memory.png",
+      "alt": "Memory tab: a filterable list of six project memory notes such as api-conventions and release-process.",
+      "caption": "Memory: notes agents save and read through the projects MCP server."
+    },
+    {
+      "path": "assets/screenshots/04-memory-note.png",
+      "alt": "An open memory note, api-conventions, showing its description, update time and content.",
+      "caption": "Open a note to read or delete it."
+    },
+    {
+      "path": "assets/screenshots/05-threads-light.png",
+      "alt": "The Threads tab in Orca's light theme.",
+      "caption": "Follows Orca's light and dark themes."
+    },
+    {
+      "path": "assets/screenshots/06-turn-on-light.png",
+      "alt": "A project with Project Brain off: one card explains what turning it on does, with a Turn on button.",
+      "caption": "Opt-in per project: nothing changes until you turn it on."
+    }
+  ],
   "engines": {
     "orca": ">=1.4.276"
   },
