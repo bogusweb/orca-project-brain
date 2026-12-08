@@ -86,7 +86,7 @@ const project: PanelState = {
     instructionsPath: '/Users/me/.orca-projects/storefront/INSTRUCTIONS.md',
     instructionsLength: 6_420,
     coordinatorAgent: 'claude',
-    bot: null,
+    bot: { workspaceId: 'storefront-bot', name: 'Storefront bot', path: '/Users/me/bots/storefront' },
     notes: [
       { name: 'api-conventions', title: 'API conventions', description: 'REST paths, errors and pagination', updated: new Date(now - 2 * 3_600_000).toISOString() },
       { name: 'release-process', title: 'Release process', description: 'Tag, changelog and the Friday train', updated: new Date(now - 26 * 3_600_000).toISOString() },

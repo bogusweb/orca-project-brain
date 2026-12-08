@@ -36,6 +36,7 @@ import {
   type OverviewSnapshot,
   type Thread
 } from './overview'
+import { Dot, Square } from './ui'
 
 const snapshot = atom<OverviewSnapshot | null>(null)
 const loading = atom(false)
@@ -93,25 +94,6 @@ export function setupOverview(ctx: PanelContext): void {
     })
   )
   void load()
-}
-
-/** A small solid mark in a tone: the state of a thread or an agent. Text, because a Box in a tone
- *  draws only a tinted outline. */
-function Dot({ tone, size = 'sm' }: { tone: Tone; size?: 'xs' | 'sm' }) {
-  return (
-    <Text size={size} tone={tone === 'neutral' ? undefined : tone} muted={tone === 'neutral'}>
-      ●
-    </Text>
-  )
-}
-
-/** The coloured square in front of a group's name. */
-function Square({ tone }: { tone: Tone }) {
-  return (
-    <Text size="sm" tone={tone === 'neutral' ? undefined : tone} muted={tone === 'neutral'}>
-      ■
-    </Text>
-  )
 }
 
 /** One character at the end of a row: ! needs you, ● running, R ready, A auto-merge, D draft, M merged. */

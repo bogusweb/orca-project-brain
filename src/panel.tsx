@@ -4,7 +4,6 @@
 // short tabs that fit a 340 px sidebar, quiet bordered sections, one accent action per view.
 import {
   atom,
-  Badge,
   Box,
   Button,
   Callout,
@@ -14,17 +13,15 @@ import {
   EmptyState,
   IconButton,
   Input,
-  KeyValue,
-  List,
-  ListItem,
+  Link,
   Markdown,
   on,
   plugin,
-  Progress,
   RadioGroup,
   read,
   RelativeTime,
   Row,
+  Separator,
   set,
   Skeleton,
   Stack,
@@ -35,11 +32,11 @@ import {
   Textarea,
   type PanelContext
 } from 'orca'
-import type { OrcaNode } from 'orca'
 import './protocol'
 import type { BotSetup, NoteSummary, PanelState, PendingImport, ProjectView } from './protocol'
 import { OverviewTab, setupOverview } from './overview-panel'
 import { BUNDLE_PROMPT } from './import-prompt'
+import { Bar, Dot, FoldSection, Indented, Section, Square } from './ui'
 
 const INSTRUCTIONS_LIMIT = 16_000
 
@@ -54,11 +51,12 @@ const botSetup = atom<BotSetup | null>(null)
 const chosenImport = atom<string | null>(null)
 const tab = atom('projects.tab', 'threads', { persist: 'workspace' })
 
-const ENABLED_BY = {
-  repository: 'Set by .orca/projects.json in the repository.',
-  local: 'Set on this computer.',
-  default: 'Plugin default, in Settings → Plugins.'
+const ENABLED_BY_SHORT = {
+  repository: 'set by the repository',
+  local: 'set on this computer',
+  default: 'plugin default'
 } as const
+
 
 async function load(): Promise<void> {
   try {
@@ -145,21 +143,6 @@ export function setup(ctx: PanelContext): void {
 const shortPath = (path: string): string =>
   path.replace(/^(?:\/Users|\/home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, '~')
 
-/** A quiet bordered group with a small caption, like Orca's settings groups. */
-function Section({ title, aside, children }: { title: string; aside?: OrcaNode; children?: OrcaNode }) {
-  return (
-    <Box border radius="md" padding="sm" gap="sm">
-      <Row justify="between" align="center">
-        <Text size="xs" weight="semibold" muted>
-          {title}
-        </Text>
-        {aside ?? null}
-      </Row>
-      {children}
-    </Box>
-  )
-}
-
 function Header({ project }: { project: ProjectView }) {
   return (
     <Row justify="between" align="center" gap="sm">
@@ -171,7 +154,12 @@ function Header({ project }: { project: ProjectView }) {
           {project.goal || 'No goal yet'}
         </Text>
       </Stack>
-      <Badge tone={project.enabled ? 'success' : 'neutral'}>{project.enabled ? 'Active' : 'Off'}</Badge>
+      <Row gap="xs" align="center">
+        <Dot tone={project.enabled ? 'success' : 'neutral'} size="xs" />
+        <Text size="xs" tone={project.enabled ? 'success' : undefined} muted={!project.enabled}>
+          {project.enabled ? 'active' : 'off'}
+        </Text>
+      </Row>
     </Row>
   )
 }
@@ -253,7 +241,7 @@ function ImportCallout({ project }: { project: ProjectView }) {
 /** How to get a project from Claude (or another assistant) into the inbox. */
 function ImportHelp({ project }: { project: ProjectView }) {
   return (
-    <Section title="Import a project brain">
+    <FoldSection id="context.import" title="Import" meta="a project brain from a bundle">
       <Text size="xs" muted>
         Put a bundle (a .zip or a folder with bundle.json) in <Code>{shortPath(project.inboxPath)}</Code>.
         It shows up above the tabs; nothing is imported until you press Import.
@@ -261,134 +249,117 @@ function ImportHelp({ project }: { project: ProjectView }) {
       <Collapsible title="Make a bundle with Claude" description="Paste this prompt in the project you want to move">
         <CodeView code={BUNDLE_PROMPT} language="markdown" label="Prompt" wrap maxHeight="md" />
       </Collapsible>
-    </Section>
+    </FoldSection>
   )
 }
 
 /** Shown in place of the tabs while the project is off: one clear way in. */
 function TurnOn({ project }: { project: ProjectView }) {
   return (
-    <Box border radius="md" padding="md" gap="sm" background="muted">
-      <Text weight="semibold">Give every agent this project's context</Text>
-      <Text size="sm" muted>
+    <Section title="Project Brain is off" tone="neutral" meta={ENABLED_BY_SHORT[project.enabledBy]}>
+      <Text size="sm">Give every agent this project's context.</Text>
+      <Text size="xs" muted>
         A goal, instructions and shared memory, added to each agent Orca starts in {project.name}.
         Nothing changes until you turn it on.
       </Text>
       <Row justify="start">
-        <Button variant="solid" tone="accent" icon="play" disabled={read(busy)} onPress={() => void toggle(true)}>
+        <Button variant="solid" tone="accent" size="sm" icon="play" disabled={read(busy)} onPress={() => void toggle(true)}>
           Turn on
         </Button>
       </Row>
-      <Text size="xs" muted>
-        {ENABLED_BY[project.enabledBy]}
-      </Text>
-    </Box>
+    </Section>
   )
 }
 
 function CoordinatorStarter({ project }: { project: ProjectView }) {
   return (
-    <Collapsible
-      title="Start a coordinator"
-      description={`${project.coordinatorAgent} plans the work and hands tasks to workers`}
-    >
-      <Stack gap="sm">
-        <Textarea
-          label="First request"
-          labelHidden
-          placeholder="What should the team do? Leave empty to just start."
-          rows={3}
-          value={read(coordinatorTask)}
-          onChange={(value) => set(coordinatorTask, value)}
-          onSubmit={() => void startCoordinator()}
-        />
-        <Row justify="between" align="center" gap="sm">
-          <Text size="xs" muted>
-            Needs orchestration (Settings → Experimental).
-          </Text>
-          <Button variant="solid" tone="accent" size="sm" icon="play" disabled={read(busy)} onPress={() => void startCoordinator()}>
-            Start
-          </Button>
-        </Row>
-      </Stack>
-    </Collapsible>
+    <FoldSection id="threads.coordinator" title="Coordinator" tone="accent" meta={`${project.coordinatorAgent} plans and hands out tasks`}>
+      <Textarea
+        label="First request"
+        labelHidden
+        placeholder="What should the team do? Leave empty to just start."
+        rows={3}
+        value={read(coordinatorTask)}
+        onChange={(value) => set(coordinatorTask, value)}
+        onSubmit={() => void startCoordinator()}
+      />
+      <Row justify="between" align="center" gap="sm">
+        <Text size="xs" muted>
+          Needs orchestration (Settings → Experimental).
+        </Text>
+        <Button variant="solid" tone="accent" size="sm" icon="play" disabled={read(busy)} onPress={() => void startCoordinator()}>
+          Start
+        </Button>
+      </Row>
+    </FoldSection>
+  )
+}
+
+/** Shown once the project has its bot: who it is, a way in, and SOUL.md to write again. */
+function LinkedBot({ project, bot }: { project: ProjectView; bot: NonNullable<ProjectView['bot']> }) {
+  return (
+    <FoldSection id="threads.bot" title="Project bot" tone="success" meta={`${bot.name} coordinates ${project.name}`}>
+      <Text size="xs" muted>
+        Its chat, Needs you, workers and schedules are in Orca. It reads this project's goal,
+        instructions and memory through project_context.
+      </Text>
+      <Row justify="between" align="center" gap="sm">
+        <Button variant="ghost" size="sm" icon="refresh" disabled={read(busy)} onPress={() => void prepareBot()}>
+          Write SOUL.md again
+        </Button>
+        <Button variant="solid" tone="accent" size="sm" icon="bot" onPress={() => void run(() => plugin.request('bot.open', { workspaceId: bot.workspaceId }))}>
+          Open bot
+        </Button>
+      </Row>
+      {read(botSetup) ? (
+        <Text size="xs" muted>
+          Ask the bot to read its SOUL.md again to pick up the change.
+        </Text>
+      ) : null}
+    </FoldSection>
   )
 }
 
 /** One Orca bot per project as its standing coordinator; the plugin writes its SOUL.md. */
-/** Shown once the project has its bot: who it is, a way in, and SOUL.md to write again. */
-function LinkedBot({ project, bot }: { project: ProjectView; bot: NonNullable<ProjectView['bot']> }) {
-  return (
-    <Collapsible title="Project bot" description={`${bot.name} coordinates ${project.name}`}>
-      <Stack gap="sm">
-        <Text size="sm" muted>
-          Its chat, Needs you, workers and schedules are in Orca. It reads this project's goal,
-          instructions and memory through project_context.
-        </Text>
-        <Row justify="between" align="center" gap="sm">
-          <Button variant="ghost" size="sm" icon="refresh" disabled={read(busy)} onPress={() => void prepareBot()}>
-            Write SOUL.md again
-          </Button>
-          <Button variant="solid" tone="accent" size="sm" icon="bot" onPress={() => void run(() => plugin.request('bot.open', { workspaceId: bot.workspaceId }))}>
-            Open bot
-          </Button>
-        </Row>
-        {read(botSetup) ? (
-          <Text size="xs" muted>
-            Ask the bot to read its SOUL.md again to pick up the change.
-          </Text>
-        ) : null}
-      </Stack>
-    </Collapsible>
-  )
-}
-
 function ProjectBot({ project }: { project: ProjectView }) {
   const setup = read(botSetup)
   if (project.bot) return <LinkedBot project={project} bot={project.bot} />
   return (
-    <Collapsible
-      title="Project bot"
-      description="An Orca bot that coordinates this project, from chat, Slack, GitHub or a schedule"
-    >
-      <Stack gap="sm">
-        <Text size="sm" muted>
-          Orca runs the bot: its chat, Needs you, workers and schedules. Project Brain gives it
-          {` ${project.name}'s`} goal, instructions and memory.
-        </Text>
-        {setup ? (
-          <Stack gap="xs">
-            {setup.steps.map((step, index) => (
-              <Text key={step} size="sm">
-                {`${index + 1}. ${step}`}
-              </Text>
-            ))}
-            <CodeView
-              code={`Set yourself up from ${setup.soulPath}: make it your SOUL.md and follow it.`}
-              language="markdown"
-              label="First message to the bot"
-              wrap
-            />
-          </Stack>
-        ) : null}
-        <Row justify="end">
-          <Button variant="solid" tone="accent" size="sm" icon="bot" disabled={read(busy)} onPress={() => void prepareBot()}>
-            {setup ? 'Write SOUL.md again' : 'Set up'}
-          </Button>
-        </Row>
-      </Stack>
-    </Collapsible>
+    <FoldSection id="threads.bot" title="Project bot" meta="coordinates from chat, Slack, GitHub">
+      <Text size="xs" muted>
+        Orca runs the bot: its chat, Needs you, workers and schedules. Project Brain gives it
+        {` ${project.name}'s`} goal, instructions and memory.
+      </Text>
+      {setup ? (
+        <Stack gap="xs">
+          {setup.steps.map((step, index) => (
+            <Text key={step} size="xs">
+              {`${index + 1}. ${step}`}
+            </Text>
+          ))}
+          <CodeView
+            code={`Set yourself up from ${setup.soulPath}: make it your SOUL.md and follow it.`}
+            language="markdown"
+            label="First message to the bot"
+            wrap
+          />
+        </Stack>
+      ) : null}
+      <Row justify="end">
+        <Button variant="solid" tone="accent" size="sm" icon="bot" disabled={read(busy)} onPress={() => void prepareBot()}>
+          {setup ? 'Write SOUL.md again' : 'Set up'}
+        </Button>
+      </Row>
+    </FoldSection>
   )
 }
 
 function ThreadsTab({ project }: { project: ProjectView }) {
   return (
-    <Stack gap="md">
+    <Stack gap="xs">
       <OverviewTab />
-      <Stack gap="sm">
-        <ProjectBot project={project} />
-        <CoordinatorStarter project={project} />
-      </Stack>
+      <ProjectBot project={project} />
+      <CoordinatorStarter project={project} />
     </Stack>
   )
 }
@@ -398,8 +369,8 @@ function ContextTab({ project }: { project: ProjectView }) {
   const dirty = draft !== null && draft !== project.goal
   const used = Math.min(100, Math.round((project.instructionsLength / INSTRUCTIONS_LIMIT) * 100))
   return (
-    <Stack gap="sm">
-      <Section title="Goal">
+    <Stack gap="xs">
+      <Section title="Goal" tone="accent" meta="every agent reads it first">
         <Row gap="xs" align="center">
           <Box grow>
             <Input
@@ -425,41 +396,38 @@ function ContextTab({ project }: { project: ProjectView }) {
 
       <Section
         title="Instructions"
-        aside={
-          <Text size="xs" muted>
-            {`${project.instructionsLength.toLocaleString('en')} / 16,000`}
-          </Text>
-        }
+        tone={used > 90 ? 'warning' : 'accent'}
+        meta={`${project.instructionsLength.toLocaleString('en')} / 16,000 · ${used}%`}
       >
-        <Progress label="Instructions used" labelHidden value={used} />
+        <Bar percent={used} tone={used > 90 ? 'warning' : 'accent'} />
+        <Row gap="xs" align="center">
+          <Box grow minWidth={0}>
+            <Text size="xs" muted truncate>
+              {shortPath(project.instructionsPath)}
+            </Text>
+          </Box>
+        </Row>
         <Text size="xs" muted>
-          Edit <Code>INSTRUCTIONS.md</Code>; every agent gets it with its first prompt.
+          Every agent gets INSTRUCTIONS.md with its first prompt.
         </Text>
-        <KeyValue items={[{ label: 'File', value: shortPath(project.instructionsPath), code: true }]} />
       </Section>
 
-      <Section title="Context for agents">
+      <Section title="Context for agents" tone={project.enabled ? 'success' : 'neutral'} meta={ENABLED_BY_SHORT[project.enabledBy]}>
         <Switch
           label="Add to agents in this project"
           checked={project.enabled}
           disabled={read(busy)}
           onChange={(checked) => void toggle(checked)}
         />
-        <Text size="xs" muted>
-          {ENABLED_BY[project.enabledBy]}
+      </Section>
+
+      <Section title="Storage" meta={`${project.notes.length} / 200 notes`}>
+        <Text size="xs" muted truncate>
+          {shortPath(project.homePath)}
         </Text>
       </Section>
 
       <ImportHelp project={project} />
-
-      <Section title="Storage">
-        <KeyValue
-          items={[
-            { label: 'Home', value: shortPath(project.homePath), code: true },
-            { label: 'Notes', value: `${project.notes.length} / 200` }
-          ]}
-        />
-      </Section>
     </Stack>
   )
 }
@@ -467,34 +435,66 @@ function ContextTab({ project }: { project: ProjectView }) {
 function NoteView({ note }: { note: NoteSummary & { content: string } }) {
   const updated = Date.parse(note.updated)
   return (
-    <Stack gap="sm">
-      <Row justify="between" align="center">
-        <Button variant="ghost" size="sm" icon="collapse" onPress={() => set(openNote, null)}>
-          All notes
-        </Button>
+    <Stack gap="xs">
+      <Row gap="xs" align="center">
+        <IconButton icon="collapse" label="All notes" size="xs" variant="ghost" onPress={() => set(openNote, null)} />
+        <Square tone="accent" />
+        <Box grow minWidth={0}>
+          <Text size="sm" weight="semibold" truncate>
+            {note.title}
+          </Text>
+        </Box>
         <IconButton
           icon="delete"
           label="Delete note"
           tone="danger"
           variant="ghost"
-          size="sm"
+          size="xs"
           disabled={read(busy)}
           onPress={() => void deleteNote(note.name)}
         />
       </Row>
-      <Box border radius="md" padding="sm" gap="xs">
-        <Text weight="semibold">{note.title}</Text>
+      <Indented>
         <Text size="xs" muted>
           {note.description}
+          {Number.isFinite(updated) ? (
+            <>
+              {' · updated '}
+              <RelativeTime at={updated} />
+            </>
+          ) : null}
         </Text>
-        {Number.isFinite(updated) ? (
-          <Text size="xs" muted>
-            Updated <RelativeTime at={updated} />
-          </Text>
-        ) : null}
-      </Box>
+      </Indented>
+      <Separator />
       <Markdown content={note.content} />
     </Stack>
+  )
+}
+
+/** One note on one line: dot, title, its description muted, and when it changed. */
+function NoteRow({ item }: { item: NoteSummary }) {
+  const updated = Date.parse(item.updated)
+  return (
+    <Row gap="sm" align="center">
+      <Dot tone="accent" />
+      <Box shrink={false} maxWidth="55%">
+        <Text size="sm" truncate>
+          <Link onPress={() => void showNote(item.name)}>{item.title}</Link>
+        </Text>
+      </Box>
+      <Box grow minWidth={0}>
+        <Text size="xs" muted truncate>
+          {item.description}
+        </Text>
+      </Box>
+      {Number.isFinite(updated) ? (
+        <Box shrink={false}>
+          <Text size="xs" muted>
+            <RelativeTime at={updated} format="duration" />
+          </Text>
+        </Box>
+      ) : null}
+    </Row>
   )
 }
 
@@ -516,6 +516,17 @@ function MemoryTab({ project }: { project: ProjectView }) {
     : project.notes
   return (
     <Stack gap="sm">
+      <Stack gap="xs">
+        <Row justify="between" align="center">
+          <Text size="xs" muted>
+            {`${project.notes.length} of 200 notes`}
+          </Text>
+          <Text size="xs" muted>
+            saved by agents through project_context
+          </Text>
+        </Row>
+        <Bar percent={(project.notes.length / 200) * 100} tone="accent" />
+      </Stack>
       <Input
         label="Filter notes"
         labelHidden
@@ -524,23 +535,15 @@ function MemoryTab({ project }: { project: ProjectView }) {
         value={read(noteFilter)}
         onChange={(value) => set(noteFilter, value)}
       />
-      {shown.length === 0 ? (
-        <Text size="sm" muted>
-          {`No note matches “${read(noteFilter)}”.`}
-        </Text>
-      ) : (
-        <List label="Memory notes">
-          {shown.map((item) => (
-            <ListItem
-              key={item.name}
-              title={item.title}
-              description={item.description}
-              icon="file-text"
-              onPress={() => void showNote(item.name)}
-            />
-          ))}
-        </List>
-      )}
+      <Section title="Notes" tone="accent" meta={filter ? `${shown.length} of ${project.notes.length}` : `${shown.length}`}>
+        {shown.length === 0 ? (
+          <Text size="sm" muted>
+            {`No note matches “${read(noteFilter)}”.`}
+          </Text>
+        ) : (
+          shown.map((item) => <NoteRow key={item.name} item={item} />)
+        )}
+      </Section>
     </Stack>
   )
 }
