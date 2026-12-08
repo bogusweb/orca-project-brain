@@ -29,7 +29,7 @@ import { installServer } from './install.ts'
 import { rewriteLaunchPrompt } from './launch-prompt.ts'
 import { registerOverview } from './overview-worker.ts'
 import { BLOCK_OPEN, buildProjectBlock, prependBlock } from './prompt.ts'
-import type { BotSetup, NoteSummary, PanelState, ProjectView } from './protocol.ts'
+import type { BotSetup, NoteSummary, PanelState, ProjectBotView, ProjectView } from './protocol.ts'
 import {
   isLocalWorkspace,
   loadAliases,
@@ -100,6 +100,9 @@ export const ignoredByWatcher = (file: string): boolean => {
   return name.startsWith('workspaces.json') || name.endsWith('.tmp')
 }
 
+/** Orca keeps each bot in its own folder under `~/.orca/bots/`. */
+export const isBotHome = (path: string): boolean => /[\\/]\.orca[\\/]bots[\\/][^\\/]+[\\/]?$/.test(path)
+
 const normalizePath = (path: string): string => path.replace(/[\\/]+/g, '/').replace(/\/+$/, '')
 
 /**
@@ -143,6 +146,8 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   /** Folders outside every project already logged once, to tell where a bot's home shows up. */
   const loggedOutside = new Set<string>()
   let lastSignature: string | undefined
+  /** The Orca bot found for each project: a bot home folder mapped to it. */
+  const projectBots = new Map<string, ProjectBotView>()
   /** Set by a change on disk or in settings, so the next refresh tells the panel even if the
    *  registry stayed the same. */
   let notifyPanel = false
@@ -209,6 +214,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     for (const state of states) projects.set(state.projectId, state)
 
     const byRoot = new Map(states.map((state) => [normalizePath(state.projectRoot), state]))
+    projectBots.clear()
     for (const row of workspaces) {
       if (!isLocalWorkspace(row)) continue
       // A folder outside the project's worktrees that belongs to it: the home of the project's
@@ -218,6 +224,9 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
         projects.get(aliases.projectFor(row.path) ?? '') ??
         (row.kind === 'folder' && !row.projectId ? await botProject(row.path, byRoot) : undefined)
       if (!state) continue
+      if (row.kind === 'folder' && !row.projectId && isBotHome(row.path)) {
+        projectBots.set(state.projectId, { workspaceId: row.id, name: row.name, path: row.path })
+      }
       next.upsert({
         path: row.path,
         projectId: state.projectId,
@@ -479,6 +488,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
       instructionsPath: paths.instructions,
       instructionsLength: project.instructionsLength,
       coordinatorAgent: project.config.coordinator.agent ?? DEFAULT_COORDINATOR_AGENT,
+      bot: projectBots.get(project.projectId) ?? null,
       notes,
       imports: bundles.map((bundle) => ({
         id: bundle.id,
@@ -581,6 +591,11 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     const result = await prepareBot()
     if (typeof result === 'string') throw new Error(result)
     return result
+  }) as never)
+
+  orca.panels?.handle?.('bot.open' as never, (async ({ workspaceId }: { workspaceId: string }) => {
+    await call('workspace.open', { workspaceId })
+    return { message: 'Opened the project bot.' }
   }) as never)
 
   orca.panels?.handle?.('project.import' as never, (async ({ id }: { id: string }) => ({

@@ -13,6 +13,8 @@ export type ProjectView = {
   instructionsPath: string
   instructionsLength: number
   coordinatorAgent: string
+  /** The project's Orca bot, once its home folder maps to this project; null before. */
+  bot: ProjectBotView | null
   notes: NoteSummary[]
   /** Bundles in ~/.orca-projects/inbox/, the ones for this project first. */
   imports: PendingImport[]
@@ -32,6 +34,9 @@ export type PendingImport = {
   config: boolean
 }
 
+/** An Orca bot whose home folder belongs to the project (found through its SOUL.md). */
+export type ProjectBotView = { workspaceId: string; name: string; path: string }
+
 /** What `bot.prepare` gives back: the SOUL.md it wrote and the steps left for the person. */
 export type BotSetup = { message: string; botName: string; soulPath: string; steps: string[] }
 
@@ -47,6 +52,7 @@ declare module 'orca' {
     'memory.delete': { input: { name: string }; output: { message: string } }
     'coordinator.start': { input: { task?: string }; output: { message: string } }
     'bot.prepare': { input: Record<string, never>; output: BotSetup }
+    'bot.open': { input: { workspaceId: string }; output: { message: string } }
     'project.import': { input: { id: string }; output: { message: string } }
   }
   // oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging needs an interface
