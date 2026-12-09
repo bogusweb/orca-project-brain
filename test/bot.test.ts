@@ -55,6 +55,7 @@ test('the bot delegates review and research to workers by default', () => {
   assert.match(text, /pull\s+request reviews/)
   assert.match(text, /no "quick lookup" exception/)
   assert.match(text, /worker-start --item <n>/)
+  assert.match(text, /## Never\n\n- Change anything \(comments, labels, pull requests, posts anywhere but here\) until my owner says I can\. I start by reading and reporting only\.\n$/)
 })
 
 test('a linked bot gets the new SOUL.md, with the old one kept', async () => {
