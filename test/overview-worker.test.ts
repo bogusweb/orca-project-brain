@@ -27,7 +27,13 @@ const openPr: PullRequestInfo = {
   updatedAt: ''
 }
 
-const setup = (options: { enabled?: boolean; refuseIncludeStatus?: boolean } = {}) => {
+type Row = { id: string; name: string; projectId?: string | null; path: string; branch: string | null; hostId: string | null }
+
+const setup = (
+  options: { enabled?: boolean; refuseIncludeStatus?: boolean; focused?: string; extraRows?: Row[]; registered?: string[] } = {}
+) => {
+  const extraRows: Row[] = [...(options.extraRows ?? [])]
+  const registered = new Set(options.registered ?? ['ws-a', 'ws-b'])
   const handlers = new Map<string, Handler>()
   const events = new Map<string, Handler>()
   const posts: { event: string; payload: any }[] = []
@@ -36,7 +42,7 @@ const setup = (options: { enabled?: boolean; refuseIncludeStatus?: boolean } = {
   const status = (state: string) => ({ state, unread: false, terminalCount: 1, lastActivityAt: 10 })
   const host = async (method: string, params: any) => {
     calls.push({ method, params })
-    if (method === 'workspace.readContext') return { workspaceId: 'ws-a', branch: 'a', displayName: 'a', terminals: [] }
+    if (method === 'workspace.readContext') return { workspaceId: options.focused ?? 'ws-a', branch: 'a', displayName: 'a', terminals: [] }
     if (method === 'workspace.list') {
       if (options.refuseIncludeStatus && params?.includeStatus) {
         throw Object.assign(new Error('unknown field'), { code: 'invalid_params' })
@@ -47,7 +53,8 @@ const setup = (options: { enabled?: boolean; refuseIncludeStatus?: boolean } = {
           { id: 'ws-a', name: 'a', projectId: 'p', path: '/repo-a', branch: 'a', hostId: 'local', ...(withStatus ? { status: status('working') } : {}) },
           { id: 'ws-b', name: 'b', projectId: 'p', path: '/repo-b', branch: 'b', hostId: 'local', ...(withStatus ? { status: status('done') } : {}) },
           { id: 'ws-other', name: 'o', projectId: 'q', path: '/other', branch: 'o', hostId: 'local' },
-          { id: 'ws-ssh', name: 's', projectId: 'p', path: '/srv', branch: 's', hostId: 'ssh:box' }
+          { id: 'ws-ssh', name: 's', projectId: 'p', path: '/srv', branch: 's', hostId: 'ssh:box' },
+          ...extraRows
         ],
         truncated: false
       }
@@ -78,10 +85,13 @@ const setup = (options: { enabled?: boolean; refuseIncludeStatus?: boolean } = {
   }
   const service = registerOverview(
     orca as any,
-    { projectForWorkspace: () => project(options.enabled ?? true), lookUpProject: async () => project(options.enabled ?? true) },
+    {
+      projectForWorkspace: (id: string) => (registered.has(id) ? project(options.enabled ?? true) : undefined),
+      lookUpProject: async () => project(options.enabled ?? true)
+    },
     { pullRequests, now: () => 42 }
   )
-  return { service, handlers, events, posts, calls, prReads: () => prReads }
+  return { service, handlers, events, posts, calls, prReads: () => prReads, extraRows, registered }
 }
 
 const groupOf = (snapshot: any, workspaceId: string): string | undefined =>
@@ -148,4 +158,38 @@ test('falls back when Orca does not know includeStatus', async () => {
   const snapshot = await handlers.get('overview.get')!({})
   assert.equal(groupOf(snapshot, 'ws-a'), 'working')
   assert.equal(groupOf(snapshot, 'ws-b'), 'ready')
+})
+
+const botRow: Row = { id: 'folder:bot', name: 'coordinator', projectId: null, path: '/Users/me/.orca/bots/coordinator', branch: null, hostId: 'local' }
+
+test('the project bot\'s chat lists the project\'s threads, not the bot folder', async () => {
+  const { handlers } = setup({ focused: 'folder:bot', extraRows: [botRow], registered: ['ws-a', 'ws-b', 'folder:bot'] })
+  const snapshot = await handlers.get('overview.get')!({})
+  assert.equal(snapshot.kind, 'project')
+  assert.equal(groupOf(snapshot, 'ws-a'), 'working')
+  assert.equal(groupOf(snapshot, 'ws-b'), 'ready')
+  assert.equal(groupOf(snapshot, 'folder:bot'), undefined)
+  assert.equal(groupOf(snapshot, 'ws-other'), undefined)
+})
+
+test('a worker started after the listing shows up without a new request', async () => {
+  const { handlers, events, posts, extraRows } = setup()
+  await handlers.get('overview.get')!({})
+  extraRows.push({ id: 'ws-new', name: 'new', projectId: 'p', path: '/repo-new', branch: 'new', hostId: 'local' })
+  events.get('agent.status.changed')!({ workspaceId: 'ws-new', paneKey: 'tab:9', state: 'working', receivedAt: 70 })
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  assert.equal(posts.length, 1)
+  assert.ok(posts[0]!.payload.groups.some((g: any) => g.threads.some((t: any) => t.workspaceId === 'ws-new')))
+})
+
+test('a new workspace is listed on resync', async () => {
+  const { service, handlers, posts, extraRows } = setup()
+  await handlers.get('overview.get')!({})
+  service.resync()
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  assert.equal(posts.length, 0, 'nothing changed, nothing posted')
+  extraRows.push({ id: 'ws-new', name: 'new', projectId: 'p', path: '/repo-new', branch: 'new', hostId: 'local' })
+  service.resync()
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  assert.equal(posts.length, 1)
 })

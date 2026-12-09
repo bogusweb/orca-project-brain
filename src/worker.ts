@@ -31,6 +31,7 @@ import { registerOverview } from './overview-worker.ts'
 import { BLOCK_OPEN, buildProjectBlock, prependBlock } from './prompt.ts'
 import type { BotSetup, NoteSummary, PanelState, ProjectBotView, ProjectView } from './protocol.ts'
 import {
+  isBotHome,
   isLocalWorkspace,
   loadAliases,
   loadRegistry,
@@ -100,8 +101,7 @@ export const ignoredByWatcher = (file: string): boolean => {
   return name.startsWith('workspaces.json') || name.endsWith('.tmp')
 }
 
-/** Orca keeps each bot in its own folder under `~/.orca/bots/`. */
-export const isBotHome = (path: string): boolean => /[\\/]\.orca[\\/]bots[\\/][^\\/]+[\\/]?$/.test(path)
+export { isBotHome }
 
 const normalizePath = (path: string): string => path.replace(/[\\/]+/g, '/').replace(/\/+$/, '')
 
@@ -602,10 +602,15 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     message: await runImport(String(id ?? ''))
   })) as never)
 
+  const overview = registerOverview(orca, { projectForWorkspace, lookUpProject })
   orca.hooks.on('agent.prompt.before' as never, onPrompt as never)
   orca.hooks.on('agent.launch.before' as never, onLaunch as never)
-  orca.events.on('workspace.created' as never, (() => scheduleRefresh()) as never)
+  orca.events.on('workspace.created' as never, (() => {
+    scheduleRefresh()
+    overview.resync()
+  }) as never)
   orca.events.on('workspace.removed' as never, ((payload: { path: string }) => {
+    overview.resync()
     if (registry?.removeByPath(payload.path)) {
       void saveRegistry(homeRoot, registry).catch((error: unknown) =>
         orca.log(`saving workspaces.json failed: ${errorMessage(error)}`)
@@ -621,7 +626,6 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     return typeof result === 'string' ? result : `${result.message}\n${result.steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}`
   })
   orca.settings?.onDidChange?.(() => scheduleRefresh())
-  const overview = registerOverview(orca, { projectForWorkspace, lookUpProject })
 
   if (options.installServer !== false) {
     void installServer(homeRoot).catch((error: unknown) =>

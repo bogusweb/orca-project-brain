@@ -13,10 +13,12 @@ import {
   type ThreadInput,
   type WorkspaceStatusState
 } from './overview.ts'
-import { isLocalWorkspace } from './registry.ts'
+import { isBotHome, isLocalWorkspace } from './registry.ts'
 import type { ProjectState } from './worker.ts'
 
 const POST_DEBOUNCE_MS = 250
+/** A new or removed workspace is listed again after this, so a burst of them is one listing. */
+const RESYNC_DEBOUNCE_MS = 500
 
 type WorkspaceRow = {
   id: string
@@ -65,6 +67,8 @@ export type OverviewOptions = {
 export type OverviewService = {
   snapshot(options?: { fresh?: boolean }): Promise<OverviewSnapshot>
   onAgentStatus(event: AgentStatusEvent): void
+  /** Lists the workspaces again and posts, for a thread that started or ended since the last listing. */
+  resync(): void
   dispose(): void
 }
 
@@ -86,6 +90,9 @@ const firstRepo = (byBranch: BranchPullRequestMap | undefined): string | null =>
 
 type BranchPullRequestMap = Extract<BranchPullRequests, { kind: 'ok' }>['byBranch']
 
+const samePath = (a: string, b: string): boolean =>
+  a.replace(/[\\/]+/g, '/').replace(/\/+$/, '') === b.replace(/[\\/]+/g, '/').replace(/\/+$/, '')
+
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
@@ -100,6 +107,7 @@ export const registerOverview = (
   const agents = new Map<string, Map<string, AgentInfo>>()
   let shown: Shown | undefined
   let postTimer: ReturnType<typeof setTimeout> | undefined
+  let resyncTimer: ReturnType<typeof setTimeout> | undefined
 
   const call = <T>(method: string, params?: unknown): Promise<T> =>
     (orca.host.call as (m: string, p?: unknown) => Promise<T>)(method, params)
@@ -166,6 +174,32 @@ export const registerOverview = (
     }
   }
 
+  /**
+   * The project's threads: workspaces registered to it, plus the rest of the repo's Orca project.
+   * The focused workspace may be the project bot's own folder, which sits outside the repo's Orca
+   * project, so the Orca project comes from the repo's workspaces rather than the focused one.
+   * Bot folders are shown in the Project bot section, not as threads.
+   */
+  const projectRows = (
+    all: readonly WorkspaceRow[],
+    workspaceId: string,
+    project: ProjectState
+  ): WorkspaceRow[] => {
+    const local = all.filter((row) => isLocalWorkspace(row) && !isBotHome(row.path))
+    const registered = (row: WorkspaceRow): boolean =>
+      deps.projectForWorkspace(row.id)?.projectId === project.projectId
+    const repoRow =
+      local.find((row) => row.id === workspaceId && row.projectId) ??
+      local.find((row) => samePath(row.path, project.projectRoot) && row.projectId) ??
+      local.find((row) => registered(row) && row.projectId)
+    const orcaProjectId = repoRow?.projectId
+    const rows = local.filter(
+      (row) => registered(row) || (orcaProjectId ? row.projectId === orcaProjectId : false)
+    )
+    if (rows.length > 0) return rows
+    return local.filter((row) => row.id === workspaceId)
+  }
+
   const snapshot = async ({ fresh = false } = {}): Promise<OverviewSnapshot> => {
     const context = await call<{ workspaceId?: string } | null>('workspace.readContext')
     if (!context?.workspaceId) {
@@ -190,13 +224,7 @@ export const registerOverview = (
       }
     }
     const all = await listWorkspaces()
-    const focused = all.find((row) => row.id === workspaceId)
-    const orcaProjectId = focused?.projectId
-    const rows = all.filter(
-      (row) =>
-        isLocalWorkspace(row) &&
-        (orcaProjectId ? row.projectId === orcaProjectId : row.id === workspaceId)
-    )
+    const rows = projectRows(all, workspaceId, project)
     const [prs] = await Promise.all([
       pullRequests.forProject(project.projectRoot, { fresh }),
       loadAgents(rows)
@@ -232,7 +260,12 @@ export const registerOverview = (
   const onAgentStatus = (event: AgentStatusEvent): void => {
     const view = shown
     const workspaceId = event.workspaceListId ?? event.workspaceId
-    if (!view || !workspaceId || !view.rows.some((row) => row.id === workspaceId)) return
+    if (!view || !workspaceId) return
+    if (!view.rows.some((row) => row.id === workspaceId)) {
+      // A worker the project bot (or anyone) just started is not in the last listing yet.
+      if (event.state !== 'done') resync()
+      return
+    }
     const key = event.terminalId ?? event.paneKey
     const byKey = agents.get(workspaceId) ?? new Map<string, AgentInfo>()
     const before = byKey.get(key)
@@ -257,6 +290,22 @@ export const registerOverview = (
     schedulePost()
   }
 
+  const resync = (): void => {
+    if (!shown) return
+    clearTimeout(resyncTimer)
+    resyncTimer = setTimeout(() => {
+      const before = shown
+      if (!before) return
+      const ids = (rows: readonly WorkspaceRow[]): string => rows.map((row) => row.id).join('\n')
+      void snapshot()
+        .then((next) => {
+          if (next.kind !== 'project' || !shown || ids(shown.rows) === ids(before.rows)) return
+          orca.panels?.post('overview.changed' as never, next as never)
+        })
+        .catch((error: unknown) => orca.log(`listing the project's threads failed: ${errorMessage(error)}`))
+    }, RESYNC_DEBOUNCE_MS)
+  }
+
   orca.panels?.handle('overview.get' as never, (async (input: { fresh?: boolean } | null) =>
     snapshot({ fresh: input?.fresh === true })) as never)
   orca.panels?.handle('overview.open' as never, (async (input: { workspaceId: string }) => {
@@ -269,8 +318,10 @@ export const registerOverview = (
   return {
     snapshot,
     onAgentStatus,
+    resync,
     dispose() {
       clearTimeout(postTimer)
+      clearTimeout(resyncTimer)
     }
   }
 }
