@@ -4,6 +4,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # TypeScript 7 drops the JS API (ts.transpileModule) used by scripts/preview/serve.mjs.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Keep @types/node on the minimum runtime line (engines: node >=22.18).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
