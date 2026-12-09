@@ -11,6 +11,10 @@ import { writeTextAtomic, type ProjectPaths } from './home.ts'
 import { serverInstallDir } from './install.ts'
 
 export const BOT_FOLDER = 'bot'
+
+/** Orca's own closing rule for every new bot (bot-proposal.ts), kept word for word so the bot starts as Orca's bots do. */
+export const ORCA_READ_ONLY_START =
+  '- Change anything (comments, labels, pull requests, posts anywhere but here) until my owner says I can. I start by reading and reporting only.'
 export const BOT_SOUL_FILE = 'SOUL.md'
 
 export const botSoulPath = (paths: ProjectPaths): string => join(paths.dir, BOT_FOLDER, BOT_SOUL_FILE)
@@ -105,6 +109,10 @@ yourself" for anything that touches the repository.
   \`path\`. Update an existing note rather than adding a second one.
 - Your own MEMORY.md is for how you work with your owner; the project's knowledge lives in the
   project's memory, where every agent in ${input.projectName} reads it.
+
+## Never
+
+${ORCA_READ_ONLY_START}
 `
 }
 
