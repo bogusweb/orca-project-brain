@@ -184,3 +184,8 @@ pre { margin: 0; font: 11px/1.5 var(--mono); color: var(--text); background: var
 
 .skeleton { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
 .skeleton span { height: 9px; border-radius: 3px; background: var(--line); }
+
+/* Footer: a quiet way to report a bug or an idea, pinned to the bottom of the panel. */
+.foot { margin-top: auto; border-top: 1px solid var(--line); padding-top: 10px; display: flex; justify-content: flex-end; }
+.report { display: inline-flex; align-items: center; gap: 5px; font: 11px var(--mono); color: var(--dim); }
+.report:hover { color: var(--text); }

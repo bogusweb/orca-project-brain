@@ -11,6 +11,7 @@ export const icons = {
   back: () => svg(12, 2.2, '<path d="m15 6-6 6 6 6"/>'),
   close: () => svg(11, 2.2, '<path d="M18 6 6 18M6 6l12 12"/>'),
   external: () => svg(11, 2, '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M21 14v7H3V3h7"/>'),
+  flag: () => svg(11, 2, '<path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/>'),
   check: () => svg(12, 2.4, '<path d="M20 6 9 17l-5-5"/>'),
   trash: () => svg(12, 2, '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>'),
   copy: () => svg(11, 2, '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>'),

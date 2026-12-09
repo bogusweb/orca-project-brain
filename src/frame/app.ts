@@ -34,6 +34,7 @@ const AGENT_COLORS: Record<AgentState, string> = {
   done: 'var(--dim)'
 }
 const AGENT_WORDS: Record<AgentState, string> = { blocked: 'needs you', waiting: 'needs you', working: 'running', done: 'done' }
+const REPORT_URL = 'https://github.com/bogusweb/orca-project-brain/issues/new/choose'
 const ENABLED_BY = { repository: 'set by the repository', local: 'set on this computer', default: 'plugin default' } as const
 
 // Kept between page loads (the page closes whenever another sidebar tab is picked).
@@ -500,18 +501,22 @@ function turnOn(project: ProjectView): string {
 const skeleton = (): string =>
   `<div class="skeleton" aria-label="Loading"><span style="width:60%"></span><span style="width:85%"></span><span style="width:40%"></span></div>`
 
+/** Always at the bottom of the panel: a bug or an idea goes to the repository's issue forms. */
+const footer = (): string =>
+  `<div class="foot"><a href="#" class="report" data-act="external" data-arg="${attr(REPORT_URL)}" title="Report a bug or suggest a feature on GitHub">${icons.flag()}Report${icons.external()}</a></div>`
+
 function view(): string {
   const state = ui.panel
   if (state === null) return `<div class="panel">${skeleton()}</div>`
   if (!state.project) {
     return `<div class="panel"><div class="card dashed"><span class="title" style="font-weight:500">No project here</span>
-      <span class="text">${esc(state.reason ?? 'Open a workspace to see its project.')}</span></div></div>`
+      <span class="text">${esc(state.reason ?? 'Open a workspace to see its project.')}</span></div>${footer()}</div>`
   }
   const project = state.project
   const content = !project.enabled
     ? turnOn(project)
     : `${tabs()}${ui.tab === 'threads' ? threadsTab(project) : ui.tab === 'context' ? contextTab(project) : memoryTab(project)}`
-  return `<div class="panel">${header(project)}${statusLine()}${importCard(project)}${content}</div>`
+  return `<div class="panel">${header(project)}${statusLine()}${importCard(project)}${content}${footer()}</div>`
 }
 
 // ---------- rendering ----------
@@ -567,6 +572,7 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
   },
   external: (arg) => {
     if (orca.shell) void orca.shell.openExternal(arg)
+    else window.open(arg, '_blank', 'noopener')
   },
   extra: (arg) => {
     ui.extra = ui.extra === arg ? null : (arg as Extra)

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question about Orca itself
+    url: https://orca.dev
+    about: For Orca's own features, agents and plugin API, see Orca's site and docs.

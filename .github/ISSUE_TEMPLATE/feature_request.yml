@@ -1,0 +1,44 @@
+name: Feature request
+description: An idea that would make Project Brain more useful.
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Please check the [open issues](https://github.com/bogusweb/orca-project-brain/issues) first, in case someone already asked for it.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and what gets in the way today.
+      placeholder: I keep several repos for one product, and each one needs its own project.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: How it could work from your side: in the panel, in the agents' context, or in the files.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do now instead
+      description: Workarounds or other tools you use for this.
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Threads panel
+        - Context (goal, instructions)
+        - Memory and the project_context MCP tool
+        - Coordinator or project bot
+        - Import of a project brain
+        - Something else
+    validations:
+      required: false
