@@ -112,6 +112,9 @@ export const saveRegistry = async (homeRoot: string, registry: WorkspaceRegistry
   writeTextAtomic(registryPath(homeRoot), `${JSON.stringify(registry, null, 2)}\n`)
 
 /** Desktop workers serve local workspaces only: SSH, `runtime:` and WSL paths are left alone. */
+/** Orca keeps each bot in its own folder under `~/.orca/bots/`. */
+export const isBotHome = (path: string): boolean => /[\\/]\.orca[\\/]bots[\\/][^\\/]+[\\/]?$/.test(path)
+
 export const isLocalWorkspace = (row: { hostId: string | null; path: string }): boolean => {
   if (row.hostId !== null && row.hostId !== 'local') return false
   const lower = row.path.toLowerCase().replace(/\\/g, '/')
