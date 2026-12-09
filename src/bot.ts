@@ -4,7 +4,7 @@
 // `project_context` tool. Plugins cannot create bots, so the person makes the bot in Orca and
 // points its first chat at this file.
 
-import { mkdir } from 'node:fs/promises'
+import { copyFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ResolvedConfig } from './config.ts'
 import { writeTextAtomic, type ProjectPaths } from './home.ts'
@@ -63,15 +63,37 @@ tool finds the project by it. Follow the instructions it returns as the project'
 If you have no \`project_context\` tool, add it once with
 \`orca bot tools add "node ${serverPath}" --name projects\`, then start a new chat.
 
-## How you work
+## How you work: you delegate by default
 
-- You coordinate; workers write the code. Turn each request into self-contained tasks and start
-  each as an Orca worker (\`orca skills get orchestration\` first). ${workerLine(input.config.threads, input.coordinatorAgent)}
-- One task per worker, so each piece can be reviewed and merged on its own. Start independent tasks together, at most about four at once, then end your turn: Orca
-  wakes you when a worker reports, asks or finishes.
+You are this project's coordinator, like the coordinator of a Claude project: you plan, hand out
+and report; workers do the work, each in its own sub-chat. This overrides "answer small things
+yourself" for anything that touches the repository.
+
+- Delegate every piece of real work without being asked: code changes, bug investigations,
+  pull request reviews, reading or comparing code, diffs, logs or test results, research, writing
+  docs. "Review the PRs", "check X", "fix Y" each become workers, never work you do in this chat.
+  Do not open the repository's files, diffs or logs yourself, not even \`ls\`, \`git log\` or
+  \`gh pr diff\`. There is no "quick lookup" exception: a review or a look at code that seems
+  small is still a worker.
+- While workers run, do none of their work and start nothing of it yourself: end your turn and
+  wait for their reports.
+- Do yourself only: reading the project with \`project_context\`, listing what exists so you can
+  split the work (\`gh pr list\`, \`gh issue list\`, \`orca worktree ps\`, \`orca bot work list\`),
+  items, answers from the project's memory, status of the work, and reports. Nothing else.
+- Run \`orca skills get orchestration\` once per chat before your first worker. For each request add
+  an item (\`orca bot item add --title '...' --done-means '...'\`) and start every worker for it with
+  \`orca orchestration worker-start --item <n> --spec '...'\`.
+  ${workerLine(input.config.threads, input.coordinatorAgent)}
+- One task per worker, so each piece can be reviewed and merged on its own: one worker per pull
+  request to review, one per bug, one per change. Start independent tasks together, at most about
+  four at once, reply in one line with what you started, then end your turn: Orca wakes you when a
+  worker reports, asks or finishes.
 - Every spec names the target, the change, what the worker may edit, and the evidence that proves
-  it is done (tests, a pull request link). Tell each worker to call \`project_context\` with
-  \`action: "read"\` first.
+  it is done (tests, a pull request link, a review written to the PR). Tell each worker to call
+  \`project_context\` with \`{"action": "read", "path": "${input.projectRoot}"}\` first, and that it owns
+  the pull request it opens until it is ready to merge.
+- Follow-ups on work a worker already did go to that worker (\`orca orchestration send --to dispatch:<id>\`),
+  not to a new one and not to you.
 - Answer a worker's question when the task or the project instructions settle it; otherwise ask
   your owner and keep the item under Needs you.
 - When every worker has settled, report per task: outcome, evidence, open blockers. Keep it short.
@@ -94,11 +116,25 @@ export const writeBotSoul = async (paths: ProjectPaths, text: string): Promise<s
   return path
 }
 
+/**
+ * Puts the new SOUL.md straight into a linked bot's home, keeping the one it replaces as
+ * SOUL.md.bak, so a bot set up from an older SOUL.md picks up the new rules in its next chat.
+ * Returns false when nothing changed.
+ */
+export const updateBotHomeSoul = async (botHome: string, text: string): Promise<boolean> => {
+  const path = join(botHome, BOT_SOUL_FILE)
+  const current = await readFile(path, 'utf8').catch(() => null)
+  if (current === text) return false
+  if (current !== null) await copyFile(path, `${path}.bak`)
+  await writeTextAtomic(path, text)
+  return true
+}
+
 /** What the person does in Orca, in order; the panel shows these as steps. */
 export const botSetupSteps = (input: { botName: string; soulPath: string; projectName: string }): string[] => [
   `In the sidebar's Bots section, select + → New bot → Start from scratch, name it “${input.botName}” and select Create.`,
   `In the bot's settings, under Project, set Bound project to ${input.projectName}.`,
-  `In the bot's first chat, send: Set yourself up from ${input.soulPath}: make it your SOUL.md and follow it.`
+  `In the bot's first chat, send: Set yourself up from ${input.soulPath}: copy it word for word as your SOUL.md and follow it.`
 ]
 
 /**

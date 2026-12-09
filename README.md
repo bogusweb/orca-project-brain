@@ -97,7 +97,7 @@ Slack, GitHub or Linear. Project Brain makes one of them the coordinator of a pr
    (the panel suggests *<project> coordinator*) and select **Create**.
 3. In the bot's settings, under **Project**, set **Bound project** to this project.
 4. In the bot's first chat, send the message the panel shows: *Set yourself up from
-   <path to SOUL.md>: make it your SOUL.md and follow it.*
+   <path to SOUL.md>: copy it word for word as your SOUL.md and follow it.*
 
 The bot works in its own folder, so it names the project by its repository path when it calls
 `project_context`; SOUL.md says so. The panel shows the project while the bot's chat is focused: it finds the repository named

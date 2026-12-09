@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { botPurpose, botSetupSteps, buildBotSoul, suggestedBotName } from '../src/bot.ts'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { botPurpose, botSetupSteps, buildBotSoul, suggestedBotName, updateBotHomeSoul } from '../src/bot.ts'
 import { resolveConfig } from '../src/config.ts'
 
 const soul = (local: Parameters<typeof resolveConfig>[0]['local'] = {}) =>
@@ -44,4 +47,21 @@ test('the repository is read back from a SOUL.md the plugin wrote', async () => 
   const { projectRootInSoul } = await import('../src/bot.ts')
   assert.equal(projectRootInSoul(soul()), '/Users/p/store')
   assert.equal(projectRootInSoul('no call here'), undefined)
+})
+
+test('the bot delegates review and research to workers by default', () => {
+  const text = soul()
+  assert.match(text, /you delegate by default/)
+  assert.match(text, /pull\s+request reviews/)
+  assert.match(text, /no "quick lookup" exception/)
+  assert.match(text, /worker-start --item <n>/)
+})
+
+test('a linked bot gets the new SOUL.md, with the old one kept', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'bot-home-'))
+  await writeFile(join(home, 'SOUL.md'), 'old')
+  assert.equal(await updateBotHomeSoul(home, 'new'), true)
+  assert.equal(await readFile(join(home, 'SOUL.md'), 'utf8'), 'new')
+  assert.equal(await readFile(join(home, 'SOUL.md.bak'), 'utf8'), 'old')
+  assert.equal(await updateBotHomeSoul(home, 'new'), false)
 })
