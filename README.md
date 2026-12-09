@@ -79,7 +79,8 @@
 4. Start any agent. Its first prompt now begins with the project context, and it can save and
    read notes with the `project_context` tool.
 5. Optional: press **Start a coordinator** in **Threads** to let one agent plan and hand out the
-   work. This needs orchestration turned on in Settings → Experimental.
+   work. Pick its agent from the ones Orca has installed; it opens as a chat or a terminal per
+   your Chat | CLI setting in Orca. This needs orchestration turned on in Settings → Experimental.
 6. Optional: press **Set up** under **Project bot** in **Threads** for a coordinator that stays:
    see [Project bot](#project-bot).
 
@@ -169,8 +170,11 @@ Include the project's memory, knowledge files and documents. Leave out secrets, 
   `memory_save`, `memory_delete`. Limits: 200 notes, title 64 characters, description 150,
   content 8 KB.
 - **Coordinator.** Starts an agent with the project context and Orca's orchestration skill; it
-  hands tasks to workers, each in its own worktree. Agent, model and effort come from
-  `project.json`.
+  hands tasks to workers, each in its own worktree. The panel offers the agents `orca agent
+  installed` lists, with `project.json`'s agent picked first; model and effort come from
+  `project.json` and go only with that agent. It starts through Orca's CLI (`orca agent launch`),
+  so it opens as a chat when your Chat | CLI setting says so; the plugin host API can only open
+  terminals, and the panel falls back to one when the CLI is not found.
 
 > Tested on Orca 1.4.299 (macOS) with Claude Code. Tasks are tracked in
 > [issues](https://github.com/bogusweb/orca-project-brain/issues).

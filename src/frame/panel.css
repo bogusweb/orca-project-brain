@@ -57,7 +57,9 @@ body {
   font: 400 12.5px/1.4 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
+select { background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: 12px var(--sans); outline: none; max-width: 180px; }
+select:focus { border-color: var(--focus); }
 button { cursor: pointer; }
 a, .link { color: var(--text); text-decoration: none; cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
 a:hover, .link:hover { color: var(--strong); }

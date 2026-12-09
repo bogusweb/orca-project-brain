@@ -66,13 +66,13 @@ const fakeOrca = (options: { repo: string; settings?: Record<string, unknown>; f
   return { orca: orca as any, hooks, events, commands, calls, prompt, requests, launches }
 }
 
-const setup = async (settings?: Record<string, unknown>, focused?: string) => {
+const setup = async (settings?: Record<string, unknown>, focused?: string, orcaCli: ((args: readonly string[]) => Promise<string>) | null = null) => {
   const root = await mkdtemp(join(tmpdir(), 'pb-w-'))
   const repo = join(root, 'repo')
   const home = join(root, 'home')
   await mkdir(repo, { recursive: true })
   const fake = fakeOrca({ repo, settings, focused })
-  const worker = createWorker(fake.orca, { homeRoot: home, watchFiles: false, installServer: false })
+  const worker = createWorker(fake.orca, { homeRoot: home, watchFiles: false, installServer: false, orcaCli })
   await worker.refresh()
   const paths = projectPaths(home, projectIdFor({ id: 'orca-p1', name: 'Brain' }))
   return { ...fake, worker, home, repo, paths }
@@ -316,4 +316,30 @@ test('the panel names the project bot once its home maps to the project', async 
   assert.equal(isBotHome('/Users/p/.orca/bots/store-coordinator'), true)
   assert.equal(isBotHome('/Users/p/.orca/bots'), false)
   assert.equal(isBotHome('/Users/p/projects/store'), false)
+})
+
+test('with Orca\'s CLI the coordinator starts through orca agent launch, with the chosen agent and the project block', async () => {
+  const cli: string[][] = []
+  const run = async (args: readonly string[]) => {
+    cli.push([...args])
+    if (args[1] === 'installed') return JSON.stringify({ ok: true, agents: [{ id: 'claude', name: 'Claude', default: true }, { id: 'codex', name: 'Codex' }] })
+    return JSON.stringify({ ok: true, outcome: { kind: 'chat' } })
+  }
+  const { requests, paths, launches } = await setup(undefined, undefined, run)
+  await requests.get('project.setEnabled')!({ enabled: true })
+  await writeFile(join(paths.dir, 'project.json'), JSON.stringify({ enabled: true, goal: 'Ship v1', coordinator: { agent: 'claude', model: 'opus' } }))
+  await requests.get('project.setGoal')!({ goal: 'Ship v1' })
+
+  const offered = await requests.get('coordinator.agents')!({})
+  assert.deepEqual(offered.agents.map((a: { id: string }) => a.id), ['claude', 'codex'])
+  assert.equal(offered.selected, 'claude')
+
+  const started = await requests.get('coordinator.start')!({ task: 'Plan P3', agent: 'codex' })
+  assert.match(started.message, /codex coordinator .* as a chat/)
+  const launch = cli.find((args) => args[1] === 'launch')!
+  assert.equal(launch[launch.indexOf('--agent') + 1], 'codex')
+  assert.ok(!launch.includes('--model'), "claude's model is not passed to codex")
+  const prompt = launch[launch.indexOf('--prompt') + 1]!
+  assert.match(prompt, /Project goal: Ship v1[\s\S]*## Your role[\s\S]*Plan P3/)
+  assert.equal(launches.length, 0, 'no terminal launch')
 })

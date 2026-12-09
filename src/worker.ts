@@ -6,7 +6,7 @@ import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { GOAL_MAX_LENGTH, resolveConfig, type ResolvedConfig } from './config.ts'
+import { GOAL_MAX_LENGTH, resolveConfig, type AgentChoice, type ResolvedConfig } from './config.ts'
 import {
   DEFAULT_COORDINATOR_AGENT,
   buildCoordinatorPrompt,
@@ -29,6 +29,7 @@ import {
 import { botSetupSteps, buildBotSoul, projectRootInSoul, suggestedBotName, updateBotHomeSoul, writeBotSoul } from './bot.ts'
 import { archiveBundle, describeImport, findBundles, importBundle, INBOX_FOLDER, isAlreadyImported, type Bundle } from './import.ts'
 import { installServer } from './install.ts'
+import { cliRunner, findOrcaCli, launchAgent, listInstalledAgents, type InstalledAgent, type RunCli } from './orca-cli.ts'
 import { rewriteLaunchPrompt } from './launch-prompt.ts'
 import { registerOverview } from './overview-worker.ts'
 import { BLOCK_OPEN, buildProjectBlock, prependBlock } from './prompt.ts'
@@ -83,6 +84,11 @@ export type WorkerOptions = {
   /** Tests turn off the file watcher and the server install. */
   watchFiles?: boolean
   installServer?: boolean
+  /**
+   * Runs Orca's CLI; null when there is none. Defaults to the CLI found next to the app. Tests
+   * pass a fake or null.
+   */
+  orcaCli?: RunCli | null
 }
 
 export type ProjectsWorker = {
@@ -553,21 +559,77 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   }
 
   /** Starts the coordinator agent in the focused workspace with the project context. */
-  const startCoordinator = async (task?: string): Promise<string> => {
+  let cliLookup: Promise<RunCli | null> | undefined
+  const orcaCli = (): Promise<RunCli | null> => {
+    if (options.orcaCli !== undefined) return Promise.resolve(options.orcaCli)
+    cliLookup ??= findOrcaCli().then((path) => {
+      if (!path) orca.log("Orca's CLI was not found; the coordinator starts in a terminal")
+      return path ? cliRunner(path) : null
+    })
+    return cliLookup
+  }
+
+  /** The agents the panel offers for the coordinator, and the one picked by default. */
+  const coordinatorAgents = async (): Promise<{ agents: InstalledAgent[]; selected: string }> => {
+    const project = await activeProject()
+    const configured = typeof project === 'string' ? undefined : (project.config.coordinator.agent ?? undefined)
+    const run = await orcaCli()
+    let agents: InstalledAgent[] = []
+    if (run) {
+      try {
+        agents = await listInstalledAgents(run)
+      } catch (error) {
+        orca.log(`listing the installed agents failed: ${errorMessage(error)}`)
+      }
+    }
+    const selected =
+      (configured && agents.some((agent) => agent.id === configured) && configured) ||
+      agents.find((agent) => agent.default)?.id ||
+      configured ||
+      DEFAULT_COORDINATOR_AGENT
+    if (!agents.some((agent) => agent.id === selected)) agents.unshift({ id: selected, name: selected, default: false })
+    return { agents, selected }
+  }
+
+  const startCoordinator = async (task?: string, chosenAgent?: string): Promise<string> => {
     const active = await activeWorkspace()
     if (typeof active === 'string') return active
     const { project, workspaceId } = active
     if (!project.config.enabled) return `Turn Projects on in ${project.name} first.`
-    const agent = project.config.coordinator.agent ?? DEFAULT_COORDINATOR_AGENT
-    const prompt = await fitLaunchPrompt(
-      buildCoordinatorPrompt({ skill: await readCoordinatorSkill(), config: project.config, task }),
-      async (text) => {
-        const path = join(projectPaths(homeRoot, project.projectId).dir, COORDINATOR_PROMPT_FILE)
-        await writeTextAtomic(path, text)
-        return path
+    const configured = project.config.coordinator.agent ?? DEFAULT_COORDINATOR_AGENT
+    const agent = chosenAgent?.trim() || configured
+    // Model ids belong to one provider: project.json's model goes only with its own agent.
+    const choice: AgentChoice = agent === configured ? project.config.coordinator : {}
+    const base = buildCoordinatorPrompt({ skill: await readCoordinatorSkill(), config: project.config, task })
+    const writePrompt = async (text: string): Promise<string> => {
+      const path = join(projectPaths(homeRoot, project.projectId).dir, COORDINATOR_PROMPT_FILE)
+      await writeTextAtomic(path, text)
+      return path
+    }
+
+    // Orca's CLI opens the agent as a chat when the person's Chat | CLI setting says so; the
+    // host API's agent.launch only opens terminals.
+    const run = await orcaCli()
+    const workspacePath = registry?.byWorkspaceId(resolveWorkspaceId(workspaceId) ?? workspaceId)?.path
+    if (run && workspacePath) {
+      try {
+        // A chat may not pass the launch hook, so this prompt carries the project block itself.
+        const prompt = await fitLaunchPrompt(project.block ? `${project.block}\n\n${base}` : base, writePrompt)
+        const { surface } = await launchAgent(run, {
+          agent,
+          workspacePath,
+          prompt,
+          model: choice.model,
+          effort: choice.effort
+        })
+        return `Started the ${agent} coordinator for ${project.name}${surface === 'chat' ? ' as a chat' : surface === 'terminal' ? ' in a terminal' : ''}.`
+      } catch (error) {
+        orca.log(`orca agent launch failed, starting the coordinator in a terminal: ${errorMessage(error)}`)
       }
-    )
-    pendingCoordinator = { workspaceId, agent, config: project.config }
+    }
+
+    const prompt = await fitLaunchPrompt(base, writePrompt)
+    pendingCoordinator = { workspaceId, agent, config: { ...project.config, coordinator: { ...choice, agent } } }
     try {
       await call('agent.launch', { workspaceId, agent, prompt })
     } finally {
@@ -628,9 +690,10 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     await refresh()
     return { message: `Deleted ${deleted.name}.` }
   }) as never)
-  orca.panels?.handle?.('coordinator.start' as never, (async ({ task }: { task?: string }) => ({
-    message: await startCoordinator(task)
+  orca.panels?.handle?.('coordinator.start' as never, (async ({ task, agent }: { task?: string; agent?: string }) => ({
+    message: await startCoordinator(task, agent)
   })) as never)
+  orca.panels?.handle?.('coordinator.agents' as never, (() => coordinatorAgents()) as never)
 
   orca.panels?.handle?.('bot.prepare' as never, (async () => {
     const result = await prepareBot()
