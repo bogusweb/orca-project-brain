@@ -8,7 +8,10 @@ capability, command or panel in an update asks every user to approve again.
 2. `npm test`, `orca plugin test . --json`, `orca plugin check . --json` and
    `orca plugin validate . --json` pass (validate exits 0).
 3. Add `assets/cover.png` (1600×1000) and up to six screenshots (2560×1600, at most 1.5 MB
-   each) from `orca plugin shot`, and list them in the manifest's `cover` and `screenshots`.
+   each), and list them in the manifest's `cover` and `screenshots`. The panel is an html page
+   (src/frame), so `node scripts/preview/serve.mjs --shot <dir>` renders it with demo data in
+   every state (threads, details, context, memory, note, bot, import, off, light); `orca plugin
+   shot .` shows the live panel in Orca.
    Add `assets/icon.png` (256×256) as `icon`.
 4. Set `version` in `orca-plugin.json`, commit, then
    `git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0`.

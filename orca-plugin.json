@@ -115,8 +115,8 @@
         "id": "projects",
         "title": "Projects",
         "icon": "book",
-        "entry": "src/panel.tsx",
-        "ui": "components"
+        "entry": "src/frame/index.html",
+        "ui": "html"
       }
     ],
     "mcpServers": [

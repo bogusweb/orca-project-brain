@@ -6,10 +6,12 @@ import { test } from 'node:test'
 import { projectPaths } from '../src/home.ts'
 import { BUNDLE_PROMPT } from '../src/import-prompt.ts'
 import {
+  archiveBundle,
   bundleMatches,
   describeImport,
   findBundles,
   importBundle,
+  isAlreadyImported,
   readRemoteSlugs,
   repositorySlug
 } from '../src/import.ts'
@@ -129,4 +131,38 @@ test('the bundle prompt describes every part of a bundle', () => {
   for (const part of ['bundle.json', 'project.json', 'INSTRUCTIONS.md', 'memory/', 'files/', 'title:', 'description:']) {
     assert.ok(BUNDLE_PROMPT.includes(part), part)
   }
+})
+
+test('a bundle whose instructions and notes are already home counts as imported', async () => {
+  const { home, repo, paths } = await setup()
+  await writeFolderBundle(join(home, 'inbox', 'shop-brain'), { version: 1, repository: 'acme/shop' })
+  const [bundle] = await findBundles(home, { projectRoot: repo })
+  assert.equal(await isAlreadyImported(bundle!, paths), false)
+
+  await mkdir(paths.memoryDir, { recursive: true })
+  await writeFile(paths.instructions, '# Rules\nWrite tests.\n')
+  await writeFile(join(paths.memoryDir, 'deploy.md'), note('Deploy'))
+  assert.equal(await isAlreadyImported(bundle!, paths), true)
+
+  await writeFile(join(paths.memoryDir, 'deploy.md'), note('Deploy, changed'))
+  assert.equal(await isAlreadyImported(bundle!, paths), false)
+})
+
+test('a zip bundle is compared with the home too, and archiving takes it off the list', async () => {
+  const { home, repo, paths } = await setup()
+  await writeFile(
+    join(home, 'inbox', 'shop.zip'),
+    makeZip({
+      'shop/bundle.json': JSON.stringify({ version: 1, repository: 'acme/shop' }),
+      'shop/memory/deploy.md': note('Deploy')
+    })
+  )
+  await mkdir(paths.memoryDir, { recursive: true })
+  await writeFile(join(paths.memoryDir, 'deploy.md'), note('Deploy'))
+  const [bundle] = await findBundles(home, { projectRoot: repo })
+  assert.equal(await isAlreadyImported(bundle!, paths), true)
+
+  await archiveBundle(bundle!, home, new Date('2026-12-09T01:00:00Z'))
+  assert.deepEqual(await findBundles(home, { projectRoot: repo }), [])
+  assert.deepEqual(await readdir(join(home, 'inbox', 'imported')), ['2026-12-09T01-00-00-000Z-shop.zip'])
 })

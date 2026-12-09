@@ -1,8 +1,7 @@
-// Scenarios for `orca plugin check` and `orca plugin shot . --scenario <name>`: the panel with a
-// believable project, so the store screenshots and visual checks need no live workspaces.
-import { defineCheck, type CheckScenario } from 'orca/testing'
-import { groupThreads, type AgentInfo, type PullRequestInfo, type ThreadInput } from './overview.ts'
-import type { PanelState } from './protocol.ts'
+// A believable project for the panel preview (scripts/preview/serve.mjs): the same storefront the
+// store screenshots show, so they need no live workspaces. Scenarios pick a tab, a theme or a state.
+import { groupThreads, type AgentInfo, type PullRequestInfo, type ThreadInput } from '../../src/overview.ts'
+import type { PanelState } from '../../src/protocol.ts'
 
 const now = Date.now()
 const min = 60_000
@@ -109,15 +108,42 @@ const requests = {
   }
 }
 
-const base: CheckScenario = { requests }
+const NOTE = `# API conventions
 
-export default defineCheck({
-  threads: base,
-  details: { ...base, persisted: { workspace: { 'overview.expanded': 'dark' } } },
-  context: { ...base, persisted: { workspace: { 'projects.tab': 'context' } } },
-  memory: { ...base, persisted: { workspace: { 'projects.tab': 'memory' } } },
-  off: {
-    requests: { ...requests, 'project.state': { project: { ...project.project!, enabled: false } } }
-  },
-  light: { ...base, theme: 'light' }
-})
+Every endpoint lives under \`/api/v1\`. Read this before adding one.
+
+## Paths
+- Plural nouns: \`/orders\`, \`/orders/:id\`
+- No verbs in paths; use the HTTP method.
+
+## Errors
+Return \`{ "error": { "code", "message" } }\` with a 4xx or 5xx status. **Never** leak stack traces.
+
+> Pagination: \`?cursor=\` and \`limit\` (max 100).
+`
+
+export type Scenario = {
+  requests: Record<string, unknown>
+  storage?: Record<string, unknown>
+  theme?: 'dark' | 'light'
+}
+
+const off: PanelState = { project: { ...project.project!, enabled: false } }
+const withImport: PanelState = {
+  project: {
+    ...project.project!,
+    imports: [{ id: 'storefront-brain.zip', kind: 'zip', matches: true, name: 'storefront', notes: 8, files: 3, instructions: true, config: true }]
+  }
+}
+
+export const scenarios: Record<string, Scenario> = {
+  threads: { requests },
+  details: { requests, storage: { expanded: 'dark' } },
+  context: { requests, storage: { tab: 'context' } },
+  memory: { requests, storage: { tab: 'memory' } },
+  note: { requests: { ...requests, 'memory.read': { ...project.project!.notes[0]!, content: NOTE } }, storage: { tab: 'memory' } },
+  bot: { requests, storage: { extra: 'bot' } },
+  import: { requests: { ...requests, 'project.state': withImport } },
+  off: { requests: { ...requests, 'project.state': off } },
+  light: { requests, theme: 'light' }
+}

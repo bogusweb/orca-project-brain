@@ -24,7 +24,7 @@ import {
   updateLocalConfig
 } from './home.ts'
 import { botSetupSteps, buildBotSoul, projectRootInSoul, suggestedBotName, writeBotSoul } from './bot.ts'
-import { describeImport, findBundles, importBundle, INBOX_FOLDER, type Bundle } from './import.ts'
+import { archiveBundle, describeImport, findBundles, importBundle, INBOX_FOLDER, isAlreadyImported, type Bundle } from './import.ts'
 import { installServer } from './install.ts'
 import { rewriteLaunchPrompt } from './launch-prompt.ts'
 import { registerOverview } from './overview-worker.ts'
@@ -458,6 +458,34 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     return message
   }
 
+  /**
+   * Bundles to offer in the panel. One that names this project and whose instructions and notes
+   * are already in its home was imported another way: it goes to inbox/imported/ instead.
+   */
+  const pendingBundles = async (project: ProjectState, paths: ReturnType<typeof projectPaths>): Promise<Bundle[]> => {
+    const bundles = await findBundles(homeRoot, project).catch((): Bundle[] => [])
+    const offered: Bundle[] = []
+    for (const bundle of bundles) {
+      if (bundle.matches && (await isAlreadyImported(bundle, paths))) {
+        await archiveBundle(bundle, homeRoot).catch((error: unknown) =>
+          orca.log(`moving ${bundle.id} to inbox/imported failed: ${errorMessage(error)}`)
+        )
+        continue
+      }
+      offered.push(bundle)
+    }
+    return offered
+  }
+
+  const dismissImport = async (id: string): Promise<string> => {
+    const project = await activeProject()
+    if (typeof project === 'string') return project
+    const bundle = (await findBundles(homeRoot, project)).find((item) => item.id === id)
+    if (!bundle) return `“${id}” is no longer in the inbox.`
+    await archiveBundle(bundle, homeRoot)
+    return `Moved ${bundle.name} to inbox/imported. Nothing was imported.`
+  }
+
   const showInstructions = async (): Promise<string> => {
     const project = await activeProject()
     if (typeof project === 'string') return project
@@ -469,7 +497,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     const project = await activeProject()
     if (typeof project === 'string') return { project: null, reason: project }
     const paths = projectPaths(homeRoot, project.projectId)
-    const bundles = await findBundles(homeRoot, project).catch((): Bundle[] => [])
+    const bundles = await pendingBundles(project, paths)
     const notes: NoteSummary[] = (await listNotes(paths.memoryDir)).map(
       (note: NoteSummary) => ({
         name: note.name,
@@ -600,6 +628,10 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
 
   orca.panels?.handle?.('project.import' as never, (async ({ id }: { id: string }) => ({
     message: await runImport(String(id ?? ''))
+  })) as never)
+
+  orca.panels?.handle?.('project.dismissImport' as never, (async ({ id }: { id: string }) => ({
+    message: await dismissImport(String(id ?? ''))
   })) as never)
 
   const overview = registerOverview(orca, { projectForWorkspace, lookUpProject })

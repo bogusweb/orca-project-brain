@@ -358,10 +358,66 @@ const importFolder = async (
     result.files += 1
   }
 
+  await archiveBundle(bundle, homeRoot, now)
+  return result
+}
+
+/** Moves a bundle to inbox/imported/, so the panel stops offering it. Nothing is imported. */
+export const archiveBundle = async (bundle: Bundle, homeRoot: string, now = new Date()): Promise<void> => {
   const imported = join(homeRoot, INBOX_FOLDER, IMPORTED_FOLDER)
   await mkdir(imported, { recursive: true })
   await rename(bundle.source, join(imported, `${stamp(now)}-${bundle.id}`))
-  return result
+}
+
+/** The texts a bundle would write: its instructions and its notes by slug. */
+const bundleTexts = async (bundle: Bundle): Promise<{ instructions: string | null; notes: Map<string, string> }> => {
+  const notes = new Map<string, string>()
+  const addNote = (file: string, text: string) => {
+    try {
+      notes.set(normalizeName(file), text)
+    } catch {
+      // Not a note name: the import skips it too.
+    }
+  }
+  if (bundle.kind === 'folder') {
+    for (const file of await noteFiles(bundle.source)) {
+      const text = await readTextOrNull(join(bundle.source, 'memory', file))
+      if (text !== null) addNote(file, text)
+    }
+    return { instructions: await readTextOrNull(join(bundle.source, 'INSTRUCTIONS.md')), notes }
+  }
+  const entries = await readZipFile(bundle.source)
+  const root = zipRoot(entries)
+  if (root === null) return { instructions: null, notes }
+  let instructions: string | null = null
+  for (const entry of entries) {
+    if (entry.directory || !entry.name.startsWith(root)) continue
+    const path = entry.name.slice(root.length)
+    if (path === 'INSTRUCTIONS.md') instructions = entry.read().toString('utf8')
+    else if (/^memory\/[^/]+\.md$/.test(path) && path !== 'memory/MEMORY.md') {
+      addNote(path.slice('memory/'.length), entry.read().toString('utf8'))
+    }
+  }
+  return { instructions, notes }
+}
+
+/**
+ * True when the project home already holds everything the bundle carries: the same instructions
+ * and every note with the same text. Such a bundle was imported another way (or copied back into
+ * the inbox), so offering it again would only ask the person to repeat what is done.
+ */
+export const isAlreadyImported = (bundle: Bundle, paths: ProjectPaths): Promise<boolean> =>
+  compareWithHome(bundle, paths).catch(() => false)
+
+const compareWithHome = async (bundle: Bundle, paths: ProjectPaths): Promise<boolean> => {
+  const texts = await bundleTexts(bundle)
+  if (!texts || (texts.instructions === null && texts.notes.size === 0)) return false
+  const same = (a: string | null, b: string | null) => a !== null && b !== null && a.trim() === b.trim()
+  if (texts.instructions !== null && !same(texts.instructions, await readTextOrNull(paths.instructions))) return false
+  for (const [slug, text] of texts.notes) {
+    if (!same(text, await readTextOrNull(join(paths.memoryDir, `${slug}.md`)))) return false
+  }
+  return true
 }
 
 export const describeImport = (projectName: string, result: ImportResult): string => {
