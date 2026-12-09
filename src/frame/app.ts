@@ -70,6 +70,9 @@ const ui = {
   importHelp: false,
   goalDraft: null as string | null,
   task: '',
+  /** The agents Orca can start, for the coordinator; null until first loaded. */
+  agents: null as { id: string; name: string; default: boolean }[] | null,
+  agent: '',
   note: null as Note | null,
   botSetup: null as BotSetup | null,
   chosenImport: null as string | null,
@@ -101,6 +104,22 @@ const attr = (value: string): string => esc(value)
 // ---------- worker calls ----------
 
 const request = orca.plugin.request.bind(orca.plugin) as (name: string, input?: unknown) => Promise<any>
+
+let agentsLoading = false
+async function loadAgents(): Promise<void> {
+  if (agentsLoading) return
+  agentsLoading = true
+  try {
+    const answer = (await request('coordinator.agents', {})) as { agents: { id: string; name: string; default: boolean }[]; selected: string }
+    ui.agents = answer.agents
+    if (!ui.agent) ui.agent = answer.selected
+  } catch {
+    ui.agents = []
+  } finally {
+    agentsLoading = false
+    render()
+  }
+}
 
 async function loadProject(): Promise<void> {
   try {
@@ -377,11 +396,21 @@ function botBody(project: ProjectView): string {
     <div class="row"><button class="btn" data-act="bot-prepare" ${ui.busy ? 'disabled' : ''}>${setup ? 'Write SOUL.md again' : 'Set up'}</button></div>`
 }
 
+function agentPicker(project: ProjectView): string {
+  if (!ui.agents) void loadAgents()
+  const agents = ui.agents ?? [{ id: project.coordinatorAgent, name: project.coordinatorAgent, default: false }]
+  const selected = ui.agent || project.coordinatorAgent
+  return `<label class="row" style="gap:6px"><span class="cap">Agent</span>
+    <select data-model="agent" aria-label="Coordinator agent">${agents
+      .map((agent) => `<option value="${attr(agent.id)}" ${agent.id === selected ? 'selected' : ''}>${esc(agent.name)}${agent.default ? ' (default)' : ''}</option>`)
+      .join('')}</select></label>`
+}
+
 function coordinatorBody(project: ProjectView): string {
   return `<textarea id="task" data-model="task" rows="3" placeholder="What should the team do? Leave empty to just start.">${esc(ui.task)}</textarea>
-    <div class="row between"><span class="mono muted">needs orchestration (Settings → Experimental)</span>
+    <div class="row between">${agentPicker(project)}
       <button class="btn" data-act="coordinator" ${ui.busy ? 'disabled' : ''}>Start</button></div>
-    <span class="mono faint">${esc(project.coordinatorAgent)} · ⌘↵ starts</span>`
+    <span class="mono faint">opens as a chat or a terminal, per Orca's Chat | CLI setting · needs orchestration (Settings → Experimental) · ⌘↵ starts</span>`
 }
 
 function threadsTab(project: ProjectView): string {
@@ -588,7 +617,7 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
   'bot-open': (arg) => void run(() => request('bot.open', { workspaceId: arg })),
   coordinator: () =>
     void run(async () => {
-      const result = await request('coordinator.start', { task: ui.task })
+      const result = await request('coordinator.start', { task: ui.task, ...(ui.agent ? { agent: ui.agent } : {}) })
       ui.task = ''
       return result
     }),
@@ -688,6 +717,11 @@ root.addEventListener('input', (event) => {
   render()
 })
 
+root.addEventListener('change', (event) => {
+  const target = event.target as HTMLSelectElement
+  if (target.dataset.model === 'agent') ui.agent = target.value
+})
+
 root.addEventListener('keydown', (event) => {
   const target = event.target as HTMLElement
   if (target.dataset.model === 'goal' && event.key === 'Enter') actions['save-goal']!('', target)
@@ -710,6 +744,8 @@ orca.on('workspace.changed', () => {
   ui.note = null
   ui.botSetup = null
   ui.goalDraft = null
+  ui.agents = null
+  ui.agent = ''
   ui.status = null
   ui.expanded = null
   void loadProject()

@@ -50,7 +50,12 @@ declare module 'orca' {
     'project.setGoal': { input: { goal: string }; output: { message: string } }
     'memory.read': { input: { name: string }; output: NoteSummary & { content: string } }
     'memory.delete': { input: { name: string }; output: { message: string } }
-    'coordinator.start': { input: { task?: string }; output: { message: string } }
+    'coordinator.start': { input: { task?: string; agent?: string }; output: { message: string } }
+    /** The agents Orca can start here (`orca agent installed`), and the one picked by default. */
+    'coordinator.agents': {
+      input: Record<string, never>
+      output: { agents: { id: string; name: string; default: boolean }[]; selected: string }
+    }
     'bot.prepare': { input: Record<string, never>; output: BotSetup }
     'bot.open': { input: { workspaceId: string }; output: { message: string } }
     'project.import': { input: { id: string }; output: { message: string } }

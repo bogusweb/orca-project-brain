@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "project-brain",
   "name": "Project Brain",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Projects for Orca: shared instructions, file-based memory and project context for every agent Orca launches. Opt-in per project.",
   "author": {
     "name": "bogusweb",
