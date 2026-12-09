@@ -155,7 +155,8 @@ test('the panel sees the project, its notes, and can start the coordinator', asy
 
   const started = await requests.get('coordinator.start')!({ task: 'Plan P3' })
   assert.match(started.message, /claude coordinator/)
-  assert.match(launches[0].prompt, /Project goal: Ship v1[\s\S]*## Your role[\s\S]*Plan P3/)
+  assert.match(launches[0].prompt, /^## Your role[\s\S]*Plan P3/)
+  assert.ok(launches[0].prompt.length <= 4096, 'Orca refuses longer launch prompts')
   assert.ok(launches[1].command.startsWith('claude --model opus -- '), launches[1].command)
   const sent = readLaunchPrompt(launches[1].command)!.prompt
   assert.equal(sent.split(BLOCK_OPEN).length, 2, 'one block, not two')

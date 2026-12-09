@@ -10,6 +10,8 @@ import { GOAL_MAX_LENGTH, resolveConfig, type ResolvedConfig } from './config.ts
 import {
   DEFAULT_COORDINATOR_AGENT,
   buildCoordinatorPrompt,
+  COORDINATOR_PROMPT_FILE,
+  fitLaunchPrompt,
   readCoordinatorSkill,
   withModelFlags
 } from './coordinator.ts'
@@ -21,7 +23,8 @@ import {
   readLocalConfig,
   readRepositoryConfig,
   readTextOrNull,
-  updateLocalConfig
+  updateLocalConfig,
+  writeTextAtomic
 } from './home.ts'
 import { botSetupSteps, buildBotSoul, projectRootInSoul, suggestedBotName, updateBotHomeSoul, writeBotSoul } from './bot.ts'
 import { archiveBundle, describeImport, findBundles, importBundle, INBOX_FOLDER, isAlreadyImported, type Bundle } from './import.ts'
@@ -556,12 +559,14 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     const { project, workspaceId } = active
     if (!project.config.enabled) return `Turn Projects on in ${project.name} first.`
     const agent = project.config.coordinator.agent ?? DEFAULT_COORDINATOR_AGENT
-    const prompt = buildCoordinatorPrompt({
-      skill: await readCoordinatorSkill(),
-      block: project.block,
-      config: project.config,
-      task
-    })
+    const prompt = await fitLaunchPrompt(
+      buildCoordinatorPrompt({ skill: await readCoordinatorSkill(), config: project.config, task }),
+      async (text) => {
+        const path = join(projectPaths(homeRoot, project.projectId).dir, COORDINATOR_PROMPT_FILE)
+        await writeTextAtomic(path, text)
+        return path
+      }
+    )
     pendingCoordinator = { workspaceId, agent, config: project.config }
     try {
       await call('agent.launch', { workspaceId, agent, prompt })
