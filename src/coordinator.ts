@@ -9,6 +9,9 @@ import type { AgentChoice, ResolvedConfig } from './config.ts'
 
 export const DEFAULT_COORDINATOR_AGENT = 'claude'
 
+/** Where a coordinator prompt too long for Orca's launch limit is written, in the project home. */
+export const COORDINATOR_PROMPT_FILE = 'coordinator-prompt.md'
+
 export const coordinatorSkillPath = (): string =>
   fileURLToPath(new URL('../skills/coordinator.md', import.meta.url))
 
@@ -25,23 +28,40 @@ const workerDefaults = (threads: ResolvedConfig['threads'], coordinatorAgent: st
   return lines.join('\n')
 }
 
+/** Orca refuses an `agent.launch` prompt longer than this. */
+export const LAUNCH_PROMPT_LIMIT = 4096
+
+/**
+ * The coordinator's launch prompt: its role, the defaults for its workers and the first request.
+ * The project block is not in it: the launch hook adds the block to the agent's command, which
+ * has no such limit, as it does for every agent in the project.
+ */
 export const buildCoordinatorPrompt = (input: {
   skill: string
-  block: string | null
   config: ResolvedConfig
   task?: string
 }): string => {
   const agent = input.config.coordinator.agent ?? DEFAULT_COORDINATOR_AGENT
   return [
-    input.block,
     `## Your role\n\n${input.skill}`,
     `## Defaults for workers\n\n${workerDefaults(input.config.threads, agent)}`,
     input.task?.trim()
       ? `## First request\n\n${input.task.trim()}`
       : 'Greet the person in one line and ask what to work on.'
-  ]
-    .filter(Boolean)
-    .join('\n\n')
+  ].join('\n\n')
+}
+
+/**
+ * What goes to `agent.launch`: the prompt itself when it fits Orca's limit, otherwise a short
+ * prompt that points at the file the whole prompt was written to.
+ */
+export const fitLaunchPrompt = async (
+  prompt: string,
+  write: (text: string) => Promise<string>
+): Promise<string> => {
+  if (prompt.length <= LAUNCH_PROMPT_LIMIT) return prompt
+  const path = await write(`${prompt}\n`)
+  return `You are this project's coordinator. Your role, the defaults for your workers and the first request are in ${path}: read that file in full now and follow it.`
 }
 
 const quote = (value: string): string =>
