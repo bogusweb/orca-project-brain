@@ -303,6 +303,12 @@ orca plugin dev watch . --check   # load into a running Orca
 orca plugin validate . --json
 ```
 
+## Contributing
+
+Found a bug or have an idea? Use **Report** at the bottom of the Projects panel, or
+[open an issue](https://github.com/bogusweb/orca-project-brain/issues/new/choose). Pull requests
+are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 MIT

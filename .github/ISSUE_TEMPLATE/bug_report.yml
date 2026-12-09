@@ -1,0 +1,81 @@
+name: Bug report
+description: Something in Project Brain does not work as it should.
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please check the [open issues](https://github.com/bogusweb/orca-project-brain/issues) first, and leave out secrets, tokens and private project content.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected to see instead.
+      placeholder: The Threads tab stays empty after I turn the project on.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest way to see it again.
+      placeholder: |
+        1. Open a local workspace in Orca
+        2. Open the Projects panel and press Turn on
+        3. Start an agent in the workspace
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Project Brain version
+      description: From Orca's plugin list, or `version` in orca-plugin.json.
+      placeholder: 0.1.12
+    validations:
+      required: true
+  - type: input
+    id: orca-version
+    attributes:
+      label: Orca version
+      placeholder: 1.4.299
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Threads panel
+        - Context (goal, instructions)
+        - Memory and the project_context MCP tool
+        - Coordinator or project bot
+        - Import of a project brain
+        - Something else
+    validations:
+      required: false
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      description: The agent that was running, if it matters (Claude Code, Codex, ...).
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Lines from Orca's plugin log that mention project-brain. They are formatted as code for you.
+      render: text
+    validations:
+      required: false
