@@ -361,16 +361,16 @@ function botBody(project: ProjectView): string {
   if (bot) {
     return `<span class="note-text">Its chat, Needs you, workers and schedules are in Orca. It reads this project's goal, instructions and memory through project_context.</span>
       <div class="row between">
-        <button class="btn quiet" data-act="bot-prepare" ${ui.busy ? 'disabled' : ''}>${icons.refresh()}Write SOUL.md again</button>
+        <button class="btn quiet" data-act="bot-prepare" ${ui.busy ? 'disabled' : ''}>${icons.refresh()}Update SOUL.md</button>
         <button class="btn" data-act="bot-open" data-arg="${attr(bot.workspaceId)}">Open bot</button>
       </div>
-      ${setup ? '<span class="mono muted">Ask the bot to read its SOUL.md again to pick up the change.</span>' : ''}`
+      ${setup ? `<span class="mono muted">${esc(setup.message)}</span>` : ''}`
   }
   return `<span class="note-text">Orca runs the bot: its chat, Needs you, workers and schedules. Project Brain gives it ${esc(project.name)}'s goal, instructions and memory.</span>
     ${
       setup
         ? `<div class="col">${setup.steps.map((step, index) => `<span style="font-size:12px">${index + 1}. ${esc(step)}</span>`).join('')}
-           <span class="cap">First message to the bot</span><pre>${esc(`Set yourself up from ${setup.soulPath}: make it your SOUL.md and follow it.`)}</pre></div>`
+           <span class="cap">First message to the bot</span><pre>${esc(`Set yourself up from ${setup.soulPath}: copy it word for word as your SOUL.md and follow it.`)}</pre></div>`
         : ''
     }
     <div class="row"><button class="btn" data-act="bot-prepare" ${ui.busy ? 'disabled' : ''}>${setup ? 'Write SOUL.md again' : 'Set up'}</button></div>`

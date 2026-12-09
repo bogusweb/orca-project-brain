@@ -23,7 +23,7 @@ import {
   readTextOrNull,
   updateLocalConfig
 } from './home.ts'
-import { botSetupSteps, buildBotSoul, projectRootInSoul, suggestedBotName, writeBotSoul } from './bot.ts'
+import { botSetupSteps, buildBotSoul, projectRootInSoul, suggestedBotName, updateBotHomeSoul, writeBotSoul } from './bot.ts'
 import { archiveBundle, describeImport, findBundles, importBundle, INBOX_FOLDER, isAlreadyImported, type Bundle } from './import.ts'
 import { installServer } from './install.ts'
 import { rewriteLaunchPrompt } from './launch-prompt.ts'
@@ -589,6 +589,18 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     const soulPath = await writeBotSoul(paths, soul)
     const botName = suggestedBotName(project.name)
     orca.log(`wrote the ${project.name} bot's SOUL.md`)
+    const linked = projectBots.get(project.projectId)
+    if (linked) {
+      const changed = await updateBotHomeSoul(linked.path, soul)
+      return {
+        message: changed
+          ? `Updated ${linked.name}'s SOUL.md (the old one is SOUL.md.bak). It takes effect in the bot's next chat.`
+          : `${linked.name}'s SOUL.md is already current.`,
+        botName: linked.name,
+        soulPath: join(linked.path, 'SOUL.md'),
+        steps: []
+      }
+    }
     return {
       message: `Wrote the bot's starting point for ${project.name}: ${soulPath}`,
       botName,
