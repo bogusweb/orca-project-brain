@@ -1,0 +1,719 @@
+// The Projects panel as a web page: the focused workspace's project, its threads by state, its
+// context and its memory, drawn exactly as the mockups (one column, hairline sections, coloured
+// squares, one line per thread). Data comes from the plugin's worker through `orca.plugin`; the
+// page only renders it and sends the person's actions back. Panel and worker share the contracts
+// in ../protocol.ts and ../overview-protocol.ts.
+import type { BotSetup, NoteSummary, PanelState, PendingImport, ProjectView } from '../protocol.ts'
+import type { AgentInfo, AgentState, GroupId, OverviewSnapshot, Thread } from '../overview.ts'
+import { filterThreads, summarizeProgress } from '../overview.ts'
+import { BUNDLE_PROMPT } from '../import-prompt.ts'
+import { escapeHtml as esc, renderMarkdown } from './markdown.ts'
+import { icons } from './icons.ts'
+
+type ProjectSnapshot = Extract<OverviewSnapshot, { kind: 'project' }>
+type Note = NoteSummary & { content: string }
+type Tab = 'threads' | 'context' | 'memory'
+type Extra = 'bot' | 'coordinator' | null
+
+const INSTRUCTIONS_LIMIT = 16_000
+const NOTES_LIMIT = 200
+const FOLDED_AT_START: ReadonlySet<GroupId> = new Set(['resolved'])
+
+const GROUP_COLORS: Record<GroupId, string> = {
+  waiting: 'var(--waiting)',
+  working: 'var(--working)',
+  ready: 'var(--ready)',
+  landing: 'var(--landing)',
+  idle: 'var(--idle)',
+  resolved: 'var(--resolved)'
+}
+const AGENT_COLORS: Record<AgentState, string> = {
+  blocked: 'var(--waiting)',
+  waiting: 'var(--waiting)',
+  working: 'var(--working)',
+  done: 'var(--dim)'
+}
+const AGENT_WORDS: Record<AgentState, string> = { blocked: 'needs you', waiting: 'needs you', working: 'running', done: 'done' }
+const ENABLED_BY = { repository: 'set by the repository', local: 'set on this computer', default: 'plugin default' } as const
+
+// Kept between page loads (the page closes whenever another sidebar tab is picked).
+const saved = <T>(key: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(`pb.${key}`)
+    return raw === null ? fallback : (JSON.parse(raw) as T)
+  } catch {
+    return fallback
+  }
+}
+const keep = (key: string, value: unknown): void => {
+  try {
+    localStorage.setItem(`pb.${key}`, JSON.stringify(value))
+  } catch {
+    // Storage full or switched off: the view still works, it just forgets.
+  }
+}
+
+const ui = {
+  panel: null as PanelState | null,
+  overview: null as OverviewSnapshot | null,
+  overviewError: null as string | null,
+  overviewLoading: false,
+  status: null as { tone: 'success' | 'danger'; text: string } | null,
+  busy: false,
+  tab: saved<Tab>('tab', 'threads'),
+  query: '',
+  noteQuery: '',
+  expanded: saved<string | null>('expanded', null),
+  folded: saved<Partial<Record<GroupId, boolean>>>('groups', {}),
+  extra: saved<Extra>('extra', null),
+  importHelp: false,
+  goalDraft: null as string | null,
+  task: '',
+  note: null as Note | null,
+  botSetup: null as BotSetup | null,
+  chosenImport: null as string | null,
+  copied: false
+}
+
+// ---------- time ----------
+
+const duration = (since: number, now = Date.now()): string => {
+  const seconds = Math.max(0, Math.round((now - since) / 1000))
+  if (seconds < 60) return `${Math.max(seconds, 1)}s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.round(minutes / 60)
+  if (hours < 48) return `${hours}h`
+  return `${Math.round(hours / 24)}d`
+}
+const ago = (at: number): string => (Date.now() - at < 45_000 ? 'just now' : `${duration(at)} ago`)
+const clock = (at: number): string =>
+  new Date(at).toLocaleTimeString(orca?.locale ?? undefined, { hour: '2-digit', minute: '2-digit' })
+
+/** Home folder as ~, so paths stay short and do not show the user name. */
+const shortPath = (path: string): string =>
+  path.replace(/^(?:\/Users|\/home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, '~')
+
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`
+const attr = (value: string): string => esc(value)
+
+// ---------- worker calls ----------
+
+const request = orca.plugin.request.bind(orca.plugin) as (name: string, input?: unknown) => Promise<any>
+
+async function loadProject(): Promise<void> {
+  try {
+    ui.panel = (await request('project.state', {})) as PanelState
+  } catch (error) {
+    ui.panel = { project: null, reason: `Projects could not load: ${(error as Error).message}` }
+  }
+  render()
+}
+
+let overviewTicket = 0
+async function loadOverview(fresh = false): Promise<void> {
+  const ticket = ++overviewTicket
+  ui.overviewLoading = true
+  render()
+  try {
+    const next = (await request('overview.get', { fresh })) as OverviewSnapshot
+    if (ticket !== overviewTicket) return
+    ui.overview = next
+    ui.overviewError = null
+  } catch (error) {
+    if (ticket !== overviewTicket) return
+    ui.overviewError = (error as Error).message
+  } finally {
+    if (ticket === overviewTicket) {
+      ui.overviewLoading = false
+      render()
+    }
+  }
+}
+
+async function run(action: () => Promise<{ message: string }>): Promise<void> {
+  ui.busy = true
+  render()
+  try {
+    const { message } = await action()
+    ui.status = { tone: 'success', text: message }
+  } catch (error) {
+    ui.status = { tone: 'danger', text: (error as Error).message }
+  } finally {
+    ui.busy = false
+    await loadProject()
+  }
+}
+
+// ---------- views ----------
+
+const square = (color: string): string => `<span class="sq" style="background:${color}"></span>`
+const dot = (color: string): string => `<span class="dot" style="background:${color}"></span>`
+
+function header(project: ProjectView): string {
+  const repo = ui.overview?.kind === 'project' ? ui.overview.repo : null
+  const owner = repo ? repo.split('/')[0] : null
+  return `<div class="head">
+    <h1 class="trunc" title="${attr(project.goal || project.name)}">${esc(project.name)}${owner ? ` <span class="owner">→ ${esc(owner)}</span>` : ''}</h1>
+    <span class="state ${project.enabled ? 'on' : 'off'}">● ${project.enabled ? 'active' : 'off'}</span>
+  </div>`
+}
+
+function statusLine(): string {
+  if (!ui.status) return ''
+  return `<div class="status ${ui.status.tone}" role="status"><span>${esc(ui.status.text)}</span>
+    <button class="icon-btn" data-act="dismiss-status" aria-label="Dismiss">${icons.close()}</button></div>`
+}
+
+const importSummary = (pending: PendingImport): string =>
+  [
+    pending.instructions ? 'instructions' : null,
+    pending.notes ? plural(pending.notes, 'note') : null,
+    pending.files ? plural(pending.files, 'file') : null,
+    pending.config ? 'settings' : null
+  ]
+    .filter(Boolean)
+    .join(', ') || 'an empty bundle'
+
+function importCard(project: ProjectView): string {
+  const bundles = project.imports
+  if (bundles.length === 0) return ''
+  const matching = bundles.filter((bundle) => bundle.matches)
+  const chosenId = ui.chosenImport ?? (matching[0] ?? bundles[0])!.id
+  const chosen = bundles.find((bundle) => bundle.id === chosenId) ?? bundles[0]!
+  const label = (bundle: PendingImport) => `${bundle.name}${bundle.kind === 'zip' ? ' (zip)' : ''}`
+  const choices =
+    bundles.length > 1
+      ? bundles
+          .map(
+            (bundle) => `<label class="choice"><input type="radio" name="bundle" data-act="choose-import" data-arg="${attr(bundle.id)}" ${bundle.id === chosen.id ? 'checked' : ''}>
+            <span><span>${esc(label(bundle))}</span><br><span class="mono muted">${esc(importSummary(bundle))}${bundle.matches ? '' : ' · for another project'}</span></span></label>`
+          )
+          .join('')
+      : `<span class="text">${esc(label(chosen))}: ${esc(importSummary(chosen))}.</span>`
+  const action = project.enabled
+    ? `<button class="btn" data-act="import" data-arg="${attr(chosen.id)}" ${ui.busy ? 'disabled' : ''}>${icons.download()}Import</button>`
+    : `<span class="mono muted">${matching.length === 1 ? 'Turning on imports it.' : 'Turn on first, then import.'}</span>`
+  return `<div class="card import">
+    <div class="row between"><span class="title">${bundles.length === 1 ? 'Project brain ready to import' : `${bundles.length} project brains ready to import`}</span>
+      <button class="icon-btn" data-act="dismiss-import" data-arg="${attr(chosen.id)}" aria-label="Dismiss this bundle" title="Not now: move it to inbox/imported">${icons.close()}</button></div>
+    ${choices}
+    ${chosen.matches ? '' : '<span class="mono muted">Its bundle.json names another project. Import it only if it is meant for this one.</span>'}
+    <div class="row">${action}</div>
+  </div>`
+}
+
+function tabs(): string {
+  const tab = (id: Tab, label: string) =>
+    `<button role="tab" data-act="tab" data-arg="${id}" aria-selected="${ui.tab === id}">${label}</button>`
+  return `<div class="tabs" role="tablist">${tab('threads', 'Threads')}${tab('context', 'Context')}${tab('memory', 'Memory')}</div>`
+}
+
+/** One character at the end of a row: ! needs you, ● running, R ready, A landing, D draft, M merged. */
+const stateMark = (thread: Thread): string => {
+  if (thread.group === 'waiting') return '!'
+  if (thread.group === 'working') return '●'
+  const pr = thread.pr
+  if (!pr) return ''
+  if (pr.state === 'MERGED') return 'M'
+  if (pr.state === 'CLOSED') return 'C'
+  if (pr.isDraft) return 'D'
+  if (pr.autoMerge || pr.reviewDecision === 'APPROVED') return 'A'
+  return 'R'
+}
+
+const leadAgent = (thread: Thread): AgentInfo | undefined =>
+  thread.agents.find((agent) => agent.state === 'blocked' || agent.state === 'waiting') ??
+  thread.agents.find((agent) => agent.state === 'working') ??
+  thread.agents[0]
+
+function rowIcon(thread: Thread): string {
+  const color = GROUP_COLORS[thread.group]
+  if (thread.group === 'waiting') return icons.waiting(color)
+  if (thread.group === 'working') return icons.working(color)
+  if (thread.group === 'idle') return icons.idle('var(--dim)')
+  return thread.pr ? icons.pullRequest(color) : icons.idle(color)
+}
+
+function threadDetails(thread: Thread): string {
+  const when = thread.startedAt
+    ? `${clock(thread.startedAt)} – now · ${duration(thread.startedAt)} active`
+    : thread.activeAt
+      ? `last active ${ago(thread.activeAt)}`
+      : ''
+  const agents = thread.agents.length
+    ? thread.agents
+        .map(
+          (agent) => `<div class="agent">${dot(AGENT_COLORS[agent.state])}<span>${esc(agent.agent || 'agent')}</span>
+          <span class="what">${esc(agent.title ?? '')}</span><span class="mono" style="color:${AGENT_COLORS[agent.state]}">${AGENT_WORDS[agent.state]}</span></div>`
+        )
+        .join('')
+    : '<span class="note-text">No agent in this workspace now.</span>'
+  const pr = thread.pr
+    ? `<span class="cap">Pull request</span>
+       <a class="pr-link" href="#" data-act="external" data-arg="${attr(thread.pr.url)}"><span class="trunc">#${thread.pr.number} ${esc(thread.pr.title)}</span>
+       ${thread.pr.isDraft ? '<span class="mono dim none">draft</span>' : thread.pr.state === 'MERGED' ? '<span class="mono dim none">merged</span>' : ''}</a>`
+    : ''
+  return `<div class="details">
+    ${when ? `<span class="mono dim">${esc(when)}</span>` : ''}
+    <span class="cap">Agents</span>${agents}${pr}
+    <a class="pr-link" href="#" data-act="open-workspace" data-arg="${attr(thread.workspaceId)}">${icons.external()}Open workspace</a>
+  </div>`
+}
+
+function threadRow(thread: Thread): string {
+  const open = ui.expanded === thread.workspaceId
+  const color = GROUP_COLORS[thread.group]
+  const active = thread.group === 'waiting' || thread.group === 'working'
+  const lead = leadAgent(thread)
+  const tag = thread.pr ? `#${thread.pr.number}` : thread.activeAt && !active ? duration(thread.activeAt) : ''
+  const markColor = thread.group === 'idle' ? 'var(--dim)' : color
+  const sub =
+    active && lead && !open
+      ? `<div class="sub">${esc(`${lead.agent || 'agent'} · ${lead.title ?? thread.summary}`)}${thread.activeAt ? ` · ${duration(thread.activeAt)}` : ''}</div>`
+      : ''
+  return `<div>
+    <div class="r">${rowIcon(thread)}
+      <button class="link ti" data-act="thread" data-arg="${attr(thread.workspaceId)}" aria-expanded="${open}" title="${attr(thread.summary)}">${esc(thread.name)}</button>
+      <span class="br">${esc(thread.branch ?? '')}</span>
+      <span class="tag">${esc(tag)}</span>
+      <span class="mark" style="color:${markColor}">${stateMark(thread)}</span>
+    </div>${sub}${open ? threadDetails(thread) : ''}
+  </div>`
+}
+
+function groupSection(group: ProjectSnapshot['groups'][number], share: number | null, forceOpen: boolean): string {
+  const stored = ui.folded[group.id]
+  const open = forceOpen || (stored ?? !FOLDED_AT_START.has(group.id))
+  return `<div class="sec">
+    <button class="gh" data-act="group" data-arg="${group.id}" aria-expanded="${open}">
+      <span class="chev">${open ? icons.chevronDown() : icons.chevronRight()}</span>${square(GROUP_COLORS[group.id])}<span class="label">${esc(group.label)}</span>
+      <span class="n">${plural(group.threads.length, 'thread')}</span>
+      <span class="n mono end">${share === null ? '' : `${share}%`}</span>
+    </button>
+    ${open ? group.threads.map(threadRow).join('') : ''}
+  </div>`
+}
+
+function progressStrip(current: ProjectSnapshot): string {
+  const progress = summarizeProgress(current.groups)
+  if (progress.total === 0) return ''
+  const live = [
+    progress.waitingAgents ? `<span style="color:var(--waiting)">${progress.waitingAgents} needs you</span>` : '',
+    progress.workingAgents ? `<span style="color:var(--working)">${progress.workingAgents} running</span>` : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return `<div class="col">
+    <div class="row between mono"><span class="muted">${progress.resolved} of ${progress.total} resolved</span><span>${live}</span></div>
+    <div class="bar">${progress.segments
+      .map((segment) => `<span title="${attr(`${segment.label}: ${segment.count}`)}" style="width:${segment.share}%;background:${GROUP_COLORS[segment.id]}"></span>`)
+      .join('')}</div>
+  </div>`
+}
+
+function searchField(id: string, value: string, placeholder: string, refresh: boolean): string {
+  return `<div class="field">${icons.search()}
+    <label for="${id}" style="position:absolute;left:-9999px">${esc(placeholder)}</label>
+    <input id="${id}" data-model="${id}" type="search" value="${attr(value)}" placeholder="${attr(placeholder)}" autocomplete="off" spellcheck="false">
+    ${refresh ? `<button class="icon-btn" data-act="refresh" aria-label="Refresh" title="Read agents and pull requests again" ${ui.overviewLoading ? 'disabled' : ''}>${icons.refresh()}</button>` : ''}
+  </div>`
+}
+
+function threadsView(): string {
+  const current = ui.overview
+  if (!current) {
+    return ui.overviewError
+      ? `<div class="status danger"><span>Threads are unavailable: ${esc(ui.overviewError)}</span></div>`
+      : skeleton()
+  }
+  if (current.kind !== 'project') return `<div class="card dashed"><span class="text">${esc(current.message)}</span></div>`
+  const all = current.groups.filter((group) => group.threads.length > 0)
+  const searching = ui.query.trim() !== ''
+  const groups = filterThreads(all, ui.query).filter((group) => group.threads.length > 0)
+  const shares = new Map(summarizeProgress(current.groups).segments.map((segment) => [segment.id, segment.share]))
+  const body =
+    all.length === 0
+      ? `<div class="card dashed"><span class="title" style="font-weight:500">No threads yet</span>
+         <span class="text">Workspaces of this project show up here with their agents and pull requests.</span></div>`
+      : groups.length === 0
+        ? `<span class="muted" style="font-size:12px">No thread matches “${esc(ui.query)}”.</span>`
+        : `<div>${groups.map((group) => groupSection(group, searching ? null : (shares.get(group.id) ?? null), searching)).join('')}</div>`
+  return `${progressStrip(current)}
+    ${searchField('q', ui.query, 'Search threads', true)}
+    ${ui.overviewError ? `<div class="status danger"><span>${esc(ui.overviewError)}</span></div>` : ''}
+    ${current.prStatus.kind === 'unavailable' ? `<span class="mono muted">${esc(current.prStatus.reason)}</span>` : ''}
+    ${body}`
+}
+
+function extraRow(id: Exclude<Extra, null>, icon: string, title: string, meta: string, body: string): string {
+  const open = ui.extra === id
+  return `<div>
+    <button class="extra r flush" data-act="extra" data-arg="${id}" aria-expanded="${open}">${icon}<span class="ti">${esc(title)}</span>
+      <span class="br">${esc(meta)}</span><span class="mono dim">${open ? '⌄' : '›'}</span></button>
+    ${open ? `<div class="extra-body">${body}</div>` : ''}
+  </div>`
+}
+
+function botBody(project: ProjectView): string {
+  const bot = project.bot
+  const setup = ui.botSetup
+  if (bot) {
+    return `<span class="note-text">Its chat, Needs you, workers and schedules are in Orca. It reads this project's goal, instructions and memory through project_context.</span>
+      <div class="row between">
+        <button class="btn quiet" data-act="bot-prepare" ${ui.busy ? 'disabled' : ''}>${icons.refresh()}Write SOUL.md again</button>
+        <button class="btn" data-act="bot-open" data-arg="${attr(bot.workspaceId)}">Open bot</button>
+      </div>
+      ${setup ? '<span class="mono muted">Ask the bot to read its SOUL.md again to pick up the change.</span>' : ''}`
+  }
+  return `<span class="note-text">Orca runs the bot: its chat, Needs you, workers and schedules. Project Brain gives it ${esc(project.name)}'s goal, instructions and memory.</span>
+    ${
+      setup
+        ? `<div class="col">${setup.steps.map((step, index) => `<span style="font-size:12px">${index + 1}. ${esc(step)}</span>`).join('')}
+           <span class="cap">First message to the bot</span><pre>${esc(`Set yourself up from ${setup.soulPath}: make it your SOUL.md and follow it.`)}</pre></div>`
+        : ''
+    }
+    <div class="row"><button class="btn" data-act="bot-prepare" ${ui.busy ? 'disabled' : ''}>${setup ? 'Write SOUL.md again' : 'Set up'}</button></div>`
+}
+
+function coordinatorBody(project: ProjectView): string {
+  return `<textarea id="task" data-model="task" rows="3" placeholder="What should the team do? Leave empty to just start.">${esc(ui.task)}</textarea>
+    <div class="row between"><span class="mono muted">needs orchestration (Settings → Experimental)</span>
+      <button class="btn" data-act="coordinator" ${ui.busy ? 'disabled' : ''}>Start</button></div>
+    <span class="mono faint">${esc(project.coordinatorAgent)} · ⌘↵ starts</span>`
+}
+
+function threadsTab(project: ProjectView): string {
+  const current = ui.overview
+  const updated = current?.kind === 'project' ? `updated ${ago(current.updatedAt)} · ` : ''
+  const bot = project.bot
+  return `${threadsView()}
+    <div class="extras">
+      ${extraRow('bot', icons.bot(), 'Project bot', bot ? `${bot.name}` : 'coordinates from chat, Slack, GitHub', botBody(project))}
+      ${extraRow('coordinator', icons.play(), 'Start a coordinator', `${project.coordinatorAgent} plans and hands out tasks`, coordinatorBody(project))}
+    </div>
+    <span class="legend">${updated}R ready · A landing · D draft · M merged</span>`
+}
+
+function section(title: string, color: string, meta: string, body: string): string {
+  return `<div class="sec"><div class="gh">${square(color)}<span class="label">${esc(title)}</span><span class="n mono end">${esc(meta)}</span></div>
+    <div class="body">${body}</div></div>`
+}
+
+function contextTab(project: ProjectView): string {
+  const draft = ui.goalDraft ?? project.goal
+  const dirty = ui.goalDraft !== null && ui.goalDraft !== project.goal
+  const used = Math.min(100, Math.round((project.instructionsLength / INSTRUCTIONS_LIMIT) * 100))
+  const tone = used > 90 ? 'var(--waiting)' : 'var(--working)'
+  const help = ui.importHelp
+  return `<div>
+    ${section(
+      'Goal',
+      'var(--working)',
+      'every agent reads it first',
+      `<div class="field"><input id="goal" data-model="goal" value="${attr(draft)}" maxlength="280" placeholder="One sentence every agent reads first" aria-label="Project goal">
+        <button class="icon-btn" data-act="save-goal" aria-label="Save goal" ${dirty && !ui.busy ? `style="color:var(--working)"` : 'disabled'}>${icons.check()}</button></div>`
+    )}
+    ${section(
+      'Instructions',
+      tone,
+      `${project.instructionsLength.toLocaleString('en')} / 16,000 · ${used}%`,
+      `<div class="bar thin"><span style="width:${used}%;background:${tone}"></span><span class="rest"></span></div>
+       <span class="mono dim trunc" title="${attr(project.instructionsPath)}">${esc(shortPath(project.instructionsPath))}</span>
+       <span class="note-text">Every agent gets INSTRUCTIONS.md with its first prompt.</span>`
+    )}
+    ${section(
+      'Context for agents',
+      project.enabled ? 'var(--ready)' : 'var(--idle)',
+      ENABLED_BY[project.enabledBy],
+      `<div class="row between"><span style="font-size:12px">Add to agents in this project</span>
+        <button class="switch" role="switch" aria-checked="${project.enabled}" aria-label="Add to agents in this project" data-act="toggle" ${ui.busy ? 'disabled' : ''}></button></div>`
+    )}
+    ${section(
+      'Storage',
+      'var(--idle)',
+      `${project.notes.length} / ${NOTES_LIMIT} notes`,
+      `<span class="mono dim trunc" title="${attr(project.homePath)}">${esc(shortPath(project.homePath))}</span>`
+    )}
+    <div class="sec">
+      <button class="gh" data-act="import-help" aria-expanded="${help}"><span class="chev">${help ? icons.chevronDown() : icons.chevronRight()}</span>${square('var(--resolved)')}<span class="label">Import</span><span class="n">a project brain from a bundle</span></button>
+      ${
+        help
+          ? `<div class="body"><span class="note-text">Put a bundle (a .zip or a folder with bundle.json) in <span class="mono">${esc(shortPath(project.inboxPath))}</span>. It shows up above the tabs; nothing is imported until you press Import.</span>
+             <div class="row between"><span class="cap">Prompt for Claude</span><button class="btn quiet" data-act="copy-prompt">${icons.copy()}${ui.copied ? 'Copied' : 'Copy'}</button></div>
+             <pre>${esc(BUNDLE_PROMPT)}</pre></div>`
+          : ''
+      }
+    </div>
+  </div>`
+}
+
+function noteView(note: Note): string {
+  const updated = Date.parse(note.updated)
+  return `<div class="col">
+    <div class="row"><button class="icon-btn" data-act="close-note" aria-label="All notes">${icons.back()}</button>${square('var(--working)')}
+      <span class="grow trunc" style="font-weight:600;color:var(--strong)">${esc(note.title)}</span>
+      <button class="btn danger" data-act="delete-note" data-arg="${attr(note.name)}" ${ui.busy ? 'disabled' : ''} aria-label="Delete note">${icons.trash()}</button></div>
+    <span class="mono muted" style="padding-left:22px">${esc(note.description)}${Number.isFinite(updated) ? ` · updated ${ago(updated)}` : ''}</span>
+    <div class="sec"><div class="md">${renderMarkdown(note.content)}</div></div>
+  </div>`
+}
+
+function noteRow(note: NoteSummary): string {
+  const updated = Date.parse(note.updated)
+  return `<div class="r flush">${dot('var(--working)')}
+    <button class="link ti" style="max-width:55%" data-act="note" data-arg="${attr(note.name)}">${esc(note.title)}</button>
+    <span class="br">${esc(note.description)}</span>
+    <span class="tag">${Number.isFinite(updated) ? duration(updated) : ''}</span></div>`
+}
+
+function memoryTab(project: ProjectView): string {
+  if (ui.note) return noteView(ui.note)
+  if (project.notes.length === 0) {
+    return `<div class="card dashed"><span class="title" style="font-weight:500">No memory yet</span>
+      <span class="text">Agents save what a later session needs with the project_context tool. Notes show up here.</span></div>`
+  }
+  const filter = ui.noteQuery.trim().toLowerCase()
+  const shown = filter
+    ? project.notes.filter((note) => `${note.title} ${note.description}`.toLowerCase().includes(filter))
+    : project.notes
+  const percent = Math.max(1, Math.round((project.notes.length / NOTES_LIMIT) * 100))
+  return `<div class="col">
+      <div class="row between mono"><span class="muted">${project.notes.length} of ${NOTES_LIMIT} notes</span><span class="dim">saved through project_context</span></div>
+      <div class="bar"><span style="width:${percent}%;background:var(--working)"></span><span class="rest"></span></div>
+    </div>
+    ${searchField('nq', ui.noteQuery, `Filter ${plural(project.notes.length, 'note')}`, false)}
+    <div class="sec"><div class="gh">${square('var(--working)')}<span class="label">Notes</span>
+      <span class="n">${filter ? `${shown.length} of ${project.notes.length}` : plural(shown.length, 'note')}</span></div>
+      ${shown.length ? shown.map(noteRow).join('') : `<span class="muted" style="font-size:12px">No note matches “${esc(ui.noteQuery)}”.</span>`}
+    </div>`
+}
+
+function turnOn(project: ProjectView): string {
+  return `<div class="card">
+    <span class="title">Give every agent this project's context</span>
+    <span class="text">A goal, instructions and shared memory, added to each agent Orca starts in ${esc(project.name)}. Nothing changes until you turn it on.</span>
+    <div class="row between"><button class="btn" data-act="turn-on" ${ui.busy ? 'disabled' : ''}>Turn on</button><span class="mono faint">${ENABLED_BY[project.enabledBy]}</span></div>
+  </div>`
+}
+
+const skeleton = (): string =>
+  `<div class="skeleton" aria-label="Loading"><span style="width:60%"></span><span style="width:85%"></span><span style="width:40%"></span></div>`
+
+function view(): string {
+  const state = ui.panel
+  if (state === null) return `<div class="panel">${skeleton()}</div>`
+  if (!state.project) {
+    return `<div class="panel"><div class="card dashed"><span class="title" style="font-weight:500">No project here</span>
+      <span class="text">${esc(state.reason ?? 'Open a workspace to see its project.')}</span></div></div>`
+  }
+  const project = state.project
+  const content = !project.enabled
+    ? turnOn(project)
+    : `${tabs()}${ui.tab === 'threads' ? threadsTab(project) : ui.tab === 'context' ? contextTab(project) : memoryTab(project)}`
+  return `<div class="panel">${header(project)}${statusLine()}${importCard(project)}${content}</div>`
+}
+
+// ---------- rendering ----------
+
+const root = document.getElementById('root')!
+
+function render(): void {
+  const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
+  const focusId = active && root.contains(active) ? active.id : ''
+  const selection = focusId && 'selectionStart' in active! ? [active!.selectionStart, active!.selectionEnd] : null
+  const scroll = document.scrollingElement?.scrollTop ?? 0
+  root.innerHTML = view()
+  if (focusId) {
+    const next = document.getElementById(focusId) as HTMLInputElement | HTMLTextAreaElement | null
+    if (next) {
+      next.focus()
+      if (selection && selection[0] !== null) next.setSelectionRange(selection[0], selection[1])
+    }
+  }
+  if (document.scrollingElement) document.scrollingElement.scrollTop = scroll
+}
+
+// ---------- actions ----------
+
+const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
+  tab: (arg) => {
+    ui.tab = arg as Tab
+    keep('tab', ui.tab)
+    render()
+  },
+  'dismiss-status': () => {
+    ui.status = null
+    render()
+  },
+  refresh: () => void loadOverview(true),
+  group: (arg) => {
+    const id = arg as GroupId
+    const open = ui.folded[id] ?? !FOLDED_AT_START.has(id)
+    ui.folded = { ...ui.folded, [id]: !open }
+    keep('groups', ui.folded)
+    render()
+  },
+  thread: (arg) => {
+    ui.expanded = ui.expanded === arg ? null : arg
+    keep('expanded', ui.expanded)
+    render()
+  },
+  'open-workspace': (arg) => {
+    request('overview.open', { workspaceId: arg }).catch((error: unknown) => {
+      ui.status = { tone: 'danger', text: `Could not open the workspace: ${(error as Error).message}` }
+      render()
+    })
+  },
+  external: (arg) => {
+    if (orca.shell) void orca.shell.openExternal(arg)
+  },
+  extra: (arg) => {
+    ui.extra = ui.extra === arg ? null : (arg as Extra)
+    keep('extra', ui.extra)
+    render()
+  },
+  'bot-prepare': () =>
+    void run(async () => {
+      const result = (await request('bot.prepare', {})) as BotSetup
+      ui.botSetup = result
+      return result
+    }),
+  'bot-open': (arg) => void run(() => request('bot.open', { workspaceId: arg })),
+  coordinator: () =>
+    void run(async () => {
+      const result = await request('coordinator.start', { task: ui.task })
+      ui.task = ''
+      return result
+    }),
+  'turn-on': () => void run(() => request('project.setEnabled', { enabled: true })),
+  toggle: () => {
+    const enabled = ui.panel?.project?.enabled ?? false
+    void run(() => request('project.setEnabled', { enabled: !enabled }))
+  },
+  'save-goal': () =>
+    void run(async () => {
+      const result = await request('project.setGoal', { goal: ui.goalDraft ?? '' })
+      ui.goalDraft = null
+      return result
+    }),
+  'import-help': () => {
+    ui.importHelp = !ui.importHelp
+    render()
+  },
+  'copy-prompt': () => {
+    void navigator.clipboard
+      ?.writeText(BUNDLE_PROMPT)
+      .then(() => {
+        ui.copied = true
+        render()
+        setTimeout(() => {
+          ui.copied = false
+          render()
+        }, 1500)
+      })
+      .catch(() => undefined)
+  },
+  'choose-import': (arg) => {
+    ui.chosenImport = arg
+    render()
+  },
+  import: (arg) =>
+    void run(async () => {
+      const result = await request('project.import', { id: arg })
+      ui.chosenImport = null
+      return result
+    }),
+  'dismiss-import': (arg) =>
+    void run(async () => {
+      const result = await request('project.dismissImport', { id: arg })
+      ui.chosenImport = null
+      return result
+    }),
+  note: (arg) => {
+    request('memory.read', { name: arg })
+      .then((note: Note) => {
+        ui.note = note
+        render()
+      })
+      .catch((error: unknown) => {
+        ui.status = { tone: 'danger', text: (error as Error).message }
+        render()
+      })
+  },
+  'close-note': () => {
+    ui.note = null
+    render()
+  },
+  'delete-note': (arg) =>
+    void run(async () => {
+      const result = await request('memory.delete', { name: arg })
+      ui.note = null
+      return result
+    })
+}
+
+root.addEventListener('click', (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-act]')
+  if (!target || !root.contains(target)) return
+  if (target.tagName === 'A') event.preventDefault()
+  if ((target as HTMLButtonElement).disabled) return
+  actions[target.dataset.act!]?.(target.dataset.arg ?? '', target)
+})
+
+root.addEventListener('input', (event) => {
+  const target = event.target as HTMLInputElement | HTMLTextAreaElement
+  switch (target.dataset.model) {
+    case 'q':
+      ui.query = target.value
+      break
+    case 'nq':
+      ui.noteQuery = target.value
+      break
+    case 'goal':
+      ui.goalDraft = target.value
+      break
+    case 'task':
+      ui.task = target.value
+      return // The textarea keeps its own text; nothing else depends on it.
+    default:
+      return
+  }
+  render()
+})
+
+root.addEventListener('keydown', (event) => {
+  const target = event.target as HTMLElement
+  if (target.dataset.model === 'goal' && event.key === 'Enter') actions['save-goal']!('', target)
+  if (target.dataset.model === 'task' && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) actions.coordinator!('', target)
+  if (target.dataset.model === 'q' && event.key === 'Escape') {
+    ui.query = ''
+    render()
+  }
+})
+
+// ---------- start ----------
+
+orca.plugin.on('project.changed', () => void loadProject())
+orca.plugin.on('overview.changed', (next) => {
+  ui.overview = next as OverviewSnapshot
+  render()
+})
+// Fires once on subscribe with the current workspace, then on every focus change.
+orca.on('workspace.changed', () => {
+  ui.note = null
+  ui.botSetup = null
+  ui.goalDraft = null
+  ui.status = null
+  ui.expanded = null
+  void loadProject()
+  void loadOverview()
+})
+// Durations and "updated … ago" stay current without a reload.
+setInterval(() => {
+  if (!document.activeElement || document.activeElement === document.body) render()
+}, 30_000)
+
+render()
+void loadProject()
+void loadOverview()

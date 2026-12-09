@@ -54,6 +54,8 @@ declare module 'orca' {
     'bot.prepare': { input: Record<string, never>; output: BotSetup }
     'bot.open': { input: { workspaceId: string }; output: { message: string } }
     'project.import': { input: { id: string }; output: { message: string } }
+    /** Moves a bundle to inbox/imported/ without importing it. */
+    'project.dismissImport': { input: { id: string }; output: { message: string } }
   }
   // oxlint-disable-next-line typescript/consistent-type-definitions -- declaration merging needs an interface
   interface PluginPanelEvents {
