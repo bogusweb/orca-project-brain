@@ -18,7 +18,7 @@ import {
 import {
   defaultHomeRoot,
   ensureProjectHome,
-  projectIdFor,
+  resolveProjectHomeId,
   projectPaths,
   readLocalConfig,
   readRepositoryConfig,
@@ -179,7 +179,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
   }
 
   const loadProject = async (row: ProjectRow, byDefault: boolean): Promise<ProjectState> => {
-    const projectId = projectIdFor(row)
+    const projectId = await resolveProjectHomeId(homeRoot, row)
     const paths = projectPaths(homeRoot, projectId)
     const [repository, local, instructions, memoryIndex] = await Promise.all([
       readRepositoryConfig(row.path),

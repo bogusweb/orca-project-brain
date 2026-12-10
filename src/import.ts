@@ -16,7 +16,7 @@
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { readTextOrNull, updateLocalConfig, writeTextAtomic, type ProjectPaths } from './home.ts'
+import { readTextOrNull, repositorySlug, updateLocalConfig, writeTextAtomic, type ProjectPaths } from './home.ts'
 // @ts-ignore -- plain JavaScript shared with the MCP server
 import { normalizeName, parseNote, rebuildIndex } from '../mcp/memory.mjs'
 import { readZipFile, type ZipEntry } from './zip.ts'
@@ -64,10 +64,7 @@ const normalizePath = (path: string): string =>
     .replace(/\/+$/, '')
 
 /** `owner/name` from any GitHub-style remote URL, lower case; null for anything else. */
-export const repositorySlug = (url: string): string | null => {
-  const match = /[/:]([^/:\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url.trim())
-  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null
-}
+export { repositorySlug }
 
 /** Remote repositories of a checkout, read from `.git/config` without running git. */
 export const readRemoteSlugs = async (projectRoot: string): Promise<string[]> => {

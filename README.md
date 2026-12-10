@@ -189,6 +189,11 @@ Three levels decide whether a project is on, most important first:
 | 2. Local | `~/.orca-projects/<project>/project.json` | You, with the palette commands |
 | 3. Default | Settings → Plugins → Project Brain → "Enable in new projects" | You (off by default) |
 
+A project's home is named after its repository (the `origin` remote, `owner/name`), so the
+memory stays when you remove the repository from Orca and add it again, or open another clone
+of it. A home made by an earlier version, named after Orca's project id, moves there on its
+own. A folder without a Git remote keeps a home named after Orca's project id.
+
 Palette commands (with a workspace open):
 
 - **Projects: Enable in this project** creates the project home with an empty `INSTRUCTIONS.md`.
