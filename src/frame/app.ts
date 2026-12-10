@@ -7,7 +7,7 @@ import type { BotSetup, NoteSummary, PanelState, PendingImport, ProjectView } fr
 import type { AgentInfo, AgentState, GroupId, OverviewSnapshot, Thread } from '../overview.ts'
 import { asAgentList, filterThreads, summarizeProgress } from '../overview.ts'
 import { BUNDLE_PROMPT } from '../import-prompt.ts'
-import { escapeHtml as esc, renderMarkdown } from './markdown.ts'
+import { escapeHtml as esc, renderMarkdown, withoutTitleHeading } from './markdown.ts'
 import { icons } from './icons.ts'
 
 type ProjectSnapshot = Extract<OverviewSnapshot, { kind: 'project' }>
@@ -68,6 +68,7 @@ const ui = {
   tab: saved<Tab>('tab', 'threads'),
   query: '',
   noteQuery: '',
+  confirmDelete: false,
   expanded: saved<string | null>('expanded', null),
   folded: saved<Partial<Record<GroupId, boolean>>>('groups', {}),
   extra: saved<Extra>('extra', null),
@@ -486,7 +487,7 @@ function contextTab(project: ProjectView): string {
     ${section(
       'Storage',
       'var(--idle)',
-      `${project.notes.length} / ${NOTES_LIMIT} notes`,
+      '',
       `<span class="mono dim trunc" title="${attr(project.homePath)}">${esc(shortPath(project.homePath))}</span>`
     )}
     <div class="sec">
@@ -507,16 +508,21 @@ function noteView(note: Note): string {
   return `<div class="col">
     <div class="row"><button class="icon-btn" data-act="close-note" aria-label="All notes">${icons.back()}</button>${square('var(--working)')}
       <span class="grow trunc" style="font-weight:600;color:var(--strong)">${esc(note.title)}</span>
-      <button class="btn danger" data-act="delete-note" data-arg="${attr(note.name)}" ${ui.busy ? 'disabled' : ''} aria-label="Delete note">${icons.trash()}</button></div>
+      ${ui.confirmDelete ? '' : `<button class="btn danger" data-act="ask-delete" ${ui.busy ? 'disabled' : ''} aria-label="Delete note">${icons.trash()}</button>`}</div>
+    ${
+      ui.confirmDelete
+        ? `<div class="row" style="padding-left:22px"><span class="mono muted" role="status">Delete this note?</span><button class="btn danger" data-act="delete-note" data-arg="${attr(note.name)}" aria-label="Yes, delete note" ${ui.busy ? 'disabled' : ''}>Yes</button><button class="btn quiet" data-act="cancel-delete">No</button></div>`
+        : ''
+    }
     <span class="mono muted" style="padding-left:22px">${esc(note.description)}${Number.isFinite(updated) ? ` · updated ${ago(updated)}` : ''}</span>
-    <div class="sec"><div class="md">${renderMarkdown(note.content)}</div></div>
+    <div class="sec"><div class="md">${renderMarkdown(withoutTitleHeading(note.content, note.title))}</div></div>
   </div>`
 }
 
 function noteRow(note: NoteSummary): string {
   const updated = Date.parse(note.updated)
-  return `<div class="r flush">${dot('var(--working)')}
-    <button class="link ti" style="max-width:55%" data-act="note" data-arg="${attr(note.name)}">${esc(note.title)}</button>
+  return `<div class="r flush">
+    <button class="link ti note-title" title="${attr(note.title)}" data-act="note" data-arg="${attr(note.name)}">${esc(note.title)}</button>
     <span class="br">${esc(note.description)}</span>
     <span class="tag">${Number.isFinite(updated) ? duration(updated) : ''}</span></div>`
 }
@@ -525,7 +531,7 @@ function memoryTab(project: ProjectView): string {
   if (ui.note) return noteView(ui.note)
   if (project.notes.length === 0) {
     return `<div class="card dashed"><span class="title" style="font-weight:500">No memory yet</span>
-      <span class="text">Agents save what a later session needs with the project_context tool. Notes show up here.</span></div>`
+      <span class="text">Agents save what a later session needs. Notes show up here.</span></div>`
   }
   const filter = ui.noteQuery.trim().toLowerCase()
   const shown = filter
@@ -533,12 +539,12 @@ function memoryTab(project: ProjectView): string {
     : project.notes
   const percent = Math.max(1, Math.round((project.notes.length / NOTES_LIMIT) * 100))
   return `<div class="col">
-      <div class="row between mono"><span class="muted">${project.notes.length} of ${NOTES_LIMIT} notes</span><span class="dim">saved through project_context</span></div>
+      <div class="row between mono"><span class="muted">${project.notes.length} of ${NOTES_LIMIT} notes</span><span class="dim">Agents save notes here</span></div>
       <div class="bar"><span style="width:${percent}%;background:var(--working)"></span><span class="rest"></span></div>
     </div>
-    ${searchField('nq', ui.noteQuery, `Filter ${plural(project.notes.length, 'note')}`, false)}
+    ${searchField('nq', ui.noteQuery, `Search ${plural(project.notes.length, 'note')}`, false)}
     <div class="sec"><div class="gh">${square('var(--working)')}<span class="label">Notes</span>
-      <span class="n">${filter ? `${shown.length} of ${project.notes.length}` : plural(shown.length, 'note')}</span></div>
+      <span class="n">${filter ? plural(shown.length, 'match') : ''}</span></div>
       ${shown.length ? shown.map(noteRow).join('') : `<span class="muted" style="font-size:12px">No note matches “${esc(ui.noteQuery)}”.</span>`}
     </div>`
 }
@@ -575,6 +581,8 @@ function view(): string {
 // ---------- rendering ----------
 
 const root = document.getElementById('root')!
+/** CSS selector to focus after the next render (the focused element is rebuilt, so focus would fall to body). */
+let focusAfter = ''
 
 function render(): void {
   const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
@@ -588,6 +596,10 @@ function render(): void {
       next.focus()
       if (selection && selection[0] !== null) next.setSelectionRange(selection[0], selection[1])
     }
+  }
+  if (focusAfter) {
+    document.querySelector<HTMLElement>(focusAfter)?.focus()
+    focusAfter = ''
   }
   if (document.scrollingElement) document.scrollingElement.scrollTop = scroll
 }
@@ -703,6 +715,7 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
     request('memory.read', { name: arg })
       .then((note: Note) => {
         ui.note = note
+        ui.confirmDelete = false
         render()
       })
       .catch((error: unknown) => {
@@ -711,13 +724,26 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
       })
   },
   'close-note': () => {
+    if (ui.note) focusAfter = `[data-act="note"][data-arg="${CSS.escape(ui.note.name)}"]`
     ui.note = null
+    ui.confirmDelete = false
+    render()
+  },
+  'ask-delete': () => {
+    ui.confirmDelete = true
+    focusAfter = '[data-act="cancel-delete"]'
+    render()
+  },
+  'cancel-delete': () => {
+    ui.confirmDelete = false
+    focusAfter = '[data-act="ask-delete"]'
     render()
   },
   'delete-note': (arg) =>
     void run(async () => {
       const result = await request('memory.delete', { name: arg })
       ui.note = null
+      ui.confirmDelete = false
       return result
     })
 }
@@ -756,6 +782,19 @@ root.addEventListener('change', (event) => {
   if (target.dataset.model === 'agent') ui.agent = target.value
 })
 
+// Escape steps back one level: cancel a pending delete, leave the note, then clear the notes filter.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || ui.tab !== 'memory') return
+  if (ui.note) {
+    if (ui.confirmDelete) actions['cancel-delete']!('', document.body)
+    else actions['close-note']!('', document.body)
+  } else if (ui.noteQuery) {
+    ui.noteQuery = ''
+    focusAfter = '#nq'
+    render()
+  }
+})
+
 root.addEventListener('keydown', (event) => {
   const target = event.target as HTMLElement
   if (target.dataset.model === 'goal' && event.key === 'Enter') actions['save-goal']!('', target)
@@ -776,6 +815,7 @@ orca.plugin.on('overview.changed', (next) => {
 // Fires once on subscribe with the current workspace, then on every focus change.
 orca.on('workspace.changed', () => {
   ui.note = null
+  ui.confirmDelete = false
   ui.botSetup = null
   ui.goalDraft = null
   ui.agents = null
