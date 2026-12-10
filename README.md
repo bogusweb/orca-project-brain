@@ -26,8 +26,8 @@
   project gets them with its first prompt, in every worktree.
 - **Agents that remember.** Agents save what they learn (API conventions, flaky tests, release
   steps) as small notes and read them back next time, so new threads start where the last ones ended.
-- **See what needs you.** One panel groups every workspace by what it needs: waiting on you,
-  working, ready for review, landing, idle or done.
+- **See what needs you.** One panel groups every workspace by what it needs: needs you,
+  working, ready for review, merging, idle or done.
 - **One coordinator, many workers.** Start a coordinator that plans the work and hands tasks to
   agents, each in its own worktree, with the model and effort you choose.
 - **A standing project bot.** Set up an Orca bot as the project's coordinator: Orca gives it a
@@ -223,10 +223,10 @@ The Threads tab shows the workspaces of the focused project, grouped the way you
 
 | Group | When |
 | --- | --- |
-| Waiting on you | An agent is blocked or waiting for an answer or a permission |
+| Needs you | An agent is blocked or waiting for an answer or a permission |
 | Working | An agent is working |
 | Ready for review | The branch has an open pull request (not a draft) |
-| Landing | The pull request is approved or set to auto-merge |
+| Merging | The pull request is approved or set to auto-merge |
 | Idle | Nothing runs and there is no open pull request, or only a draft |
 | Resolved | The pull request was merged or closed |
 
