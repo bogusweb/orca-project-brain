@@ -27,12 +27,16 @@ const GROUP_COLORS: Record<GroupId, string> = {
   idle: 'var(--idle)',
   resolved: 'var(--resolved)'
 }
+// Text variants: the light-theme waiting/ready/landing/resolved fills are too pale for text.
+const MARK_COLORS: Record<GroupId, string> = { ...GROUP_COLORS, waiting: 'var(--waiting-text)', ready: 'var(--ready-text)', landing: 'var(--landing-text)', resolved: 'var(--resolved-text)' }
 const AGENT_COLORS: Record<AgentState, string> = {
-  blocked: 'var(--waiting)',
-  waiting: 'var(--waiting)',
+  blocked: 'var(--waiting-text)',
+  waiting: 'var(--waiting-text)',
   working: 'var(--working)',
   done: 'var(--dim)'
 }
+// Dots are fills, so they keep the base colour; the label text uses AGENT_COLORS.
+const AGENT_DOTS: Record<AgentState, string> = { ...AGENT_COLORS, blocked: 'var(--waiting)', waiting: 'var(--waiting)' }
 const AGENT_WORDS: Record<AgentState, string> = { blocked: 'needs you', waiting: 'needs you', working: 'running', done: 'done' }
 const REPORT_URL = 'https://github.com/bogusweb/orca-project-brain/issues/new/choose'
 const ENABLED_BY = { repository: 'set by the repository', local: 'set on this computer', default: 'plugin default' } as const
@@ -267,7 +271,7 @@ function threadDetails(thread: Thread): string {
   const agents = thread.agents.length
     ? thread.agents
         .map(
-          (agent) => `<div class="agent">${dot(AGENT_COLORS[agent.state])}<span>${esc(agent.agent || 'agent')}</span>
+          (agent) => `<div class="agent">${dot(AGENT_DOTS[agent.state])}<span>${esc(agent.agent || 'agent')}</span>
           <span class="what">${esc(agent.title ?? '')}</span><span class="mono" style="color:${AGENT_COLORS[agent.state]}">${AGENT_WORDS[agent.state]}</span></div>`
         )
         .join('')
@@ -281,17 +285,16 @@ function threadDetails(thread: Thread): string {
     ${when ? `<span class="mono dim">${esc(when)}</span>` : ''}
     ${agents ? `<span class="cap">Agents</span>${agents}` : '<span class="mono dim">no agent running here</span>'}${pr}
     <a class="pr-link" href="#" data-act="open-workspace" data-arg="${attr(thread.workspaceId)}">${icons.external()}Open workspace</a>
-    ${ui.opened?.id === thread.workspaceId ? `<span class="mono" style="color:${ui.opened.ok ? 'var(--ready)' : 'var(--danger)'}">${esc(ui.opened.text)}</span>` : ''}
+    ${ui.opened?.id === thread.workspaceId ? `<span class="mono" style="color:${ui.opened.ok ? 'var(--ready-text)' : 'var(--danger)'}">${esc(ui.opened.text)}</span>` : ''}
   </div>`
 }
 
 function threadRow(thread: Thread): string {
   const open = ui.expanded === thread.workspaceId
-  const color = GROUP_COLORS[thread.group]
   const active = thread.group === 'waiting' || thread.group === 'working'
   const lead = leadAgent(thread)
   const tag = thread.pr ? `#${thread.pr.number}` : thread.activeAt && !active ? duration(thread.activeAt) : ''
-  const markColor = thread.group === 'idle' ? 'var(--dim)' : color
+  const markColor = thread.group === 'idle' ? 'var(--dim)' : MARK_COLORS[thread.group]
   const sub =
     active && lead && !open
       ? `<div class="sub">${esc(`${lead.agent || 'agent'} · ${lead.title ?? thread.summary}`)}${thread.activeAt ? ` · ${duration(thread.activeAt)}` : ''}</div>`
@@ -324,7 +327,7 @@ function progressStrip(current: ProjectSnapshot): string {
   // One group alone makes a bar of one colour that says nothing: leave it out until there is a mix.
   if (progress.total === 0 || progress.segments.length < 2) return ''
   const live = [
-    progress.waitingAgents ? `<span style="color:var(--waiting)">${progress.waitingAgents} needs you</span>` : '',
+    progress.waitingAgents ? `<span style="color:var(--waiting-text)">${progress.waitingAgents} needs you</span>` : '',
     progress.workingAgents ? `<span style="color:var(--working)">${progress.workingAgents} running</span>` : ''
   ]
     .filter(Boolean)
