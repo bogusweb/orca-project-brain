@@ -6,7 +6,7 @@
   --line-soft: #2a2d33;
   --text: #d9dbe0;
   --strong: #e4e6ea;
-  --muted: #7b808a;
+  --muted: #9096a0;
   --dim: #7a7f89;
   --faint: #53575f; /* decoration only: 2.6:1, never text */
   --link: #8fb0f5;
@@ -36,7 +36,7 @@
   --line-soft: #dcdee2;
   --text: #2b2e33;
   --strong: #15171a;
-  --muted: #6b707a;
+  --muted: #5f646e;
   --dim: #70757f;
   --faint: #9a9fa8;
   --link: #2f62d0;
@@ -147,7 +147,6 @@ button.gh:hover .label { color: var(--strong); }
 .agent { display: flex; gap: 8px; align-items: center; font-size: 11.5px; min-width: 0; }
 .agent .what { color: var(--muted); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pr-link { font-size: 11.5px; color: var(--link); display: inline-flex; align-self: flex-start; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
-a:focus, .link:focus, .gh:focus, .extra:focus, .tabs button:focus { outline: none; }
 a:focus-visible, .link:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
 .gh:focus-visible .label, .extra:focus-visible .ti, .tabs button:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 .pr-link:hover { color: var(--link); text-decoration: underline; }

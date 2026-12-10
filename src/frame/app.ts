@@ -35,6 +35,8 @@ const AGENT_COLORS: Record<AgentState, string> = {
   working: 'var(--working)',
   done: 'var(--dim)'
 }
+// Dots are fills, so they keep the base colour; the label text uses AGENT_COLORS.
+const AGENT_DOTS: Record<AgentState, string> = { ...AGENT_COLORS, blocked: 'var(--waiting)', waiting: 'var(--waiting)' }
 const AGENT_WORDS: Record<AgentState, string> = { blocked: 'needs you', waiting: 'needs you', working: 'running', done: 'done' }
 const REPORT_URL = 'https://github.com/bogusweb/orca-project-brain/issues/new/choose'
 const ENABLED_BY = { repository: 'set by the repository', local: 'set on this computer', default: 'plugin default' } as const
@@ -269,7 +271,7 @@ function threadDetails(thread: Thread): string {
   const agents = thread.agents.length
     ? thread.agents
         .map(
-          (agent) => `<div class="agent">${dot(AGENT_COLORS[agent.state])}<span>${esc(agent.agent || 'agent')}</span>
+          (agent) => `<div class="agent">${dot(AGENT_DOTS[agent.state])}<span>${esc(agent.agent || 'agent')}</span>
           <span class="what">${esc(agent.title ?? '')}</span><span class="mono" style="color:${AGENT_COLORS[agent.state]}">${AGENT_WORDS[agent.state]}</span></div>`
         )
         .join('')
@@ -289,7 +291,6 @@ function threadDetails(thread: Thread): string {
 
 function threadRow(thread: Thread): string {
   const open = ui.expanded === thread.workspaceId
-  const color = GROUP_COLORS[thread.group]
   const active = thread.group === 'waiting' || thread.group === 'working'
   const lead = leadAgent(thread)
   const tag = thread.pr ? `#${thread.pr.number}` : thread.activeAt && !active ? duration(thread.activeAt) : ''
