@@ -107,3 +107,9 @@ export const renderMarkdown = (source: string): string => {
   flushAll()
   return out.join('\n')
 }
+
+/** Drops a leading `# Title` line when it repeats the note title (the note bar already shows it). */
+export function withoutTitleHeading(content: string, title: string): string {
+  const first = /^\s*#[ \t]+(.+?)[ \t]*(?:\r?\n|$)/.exec(content)
+  return first && first[1]!.trim() === title.trim() ? content.slice(first[0].length) : content
+}

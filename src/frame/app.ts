@@ -7,7 +7,7 @@ import type { BotSetup, NoteSummary, PanelState, PendingImport, ProjectView } fr
 import type { AgentInfo, AgentState, GroupId, OverviewSnapshot, Thread } from '../overview.ts'
 import { filterThreads, summarizeProgress } from '../overview.ts'
 import { BUNDLE_PROMPT } from '../import-prompt.ts'
-import { escapeHtml as esc, renderMarkdown } from './markdown.ts'
+import { escapeHtml as esc, renderMarkdown, withoutTitleHeading } from './markdown.ts'
 import { icons } from './icons.ts'
 
 type ProjectSnapshot = Extract<OverviewSnapshot, { kind: 'project' }>
@@ -485,24 +485,19 @@ function contextTab(project: ProjectView): string {
   </div>`
 }
 
-/** The note bar already shows the title, so a leading `# Title` line would say it twice. */
-function withoutTitleHeading(note: Note): string {
-  const first = /^\s*#[ \t]+(.+?)[ \t]*(?:\r?\n|$)/.exec(note.content)
-  return first && first[1]!.trim() === note.title.trim() ? note.content.slice(first[0].length) : note.content
-}
-
 function noteView(note: Note): string {
   const updated = Date.parse(note.updated)
   return `<div class="col">
     <div class="row"><button class="icon-btn" data-act="close-note" aria-label="All notes">${icons.back()}</button>${square('var(--working)')}
       <span class="grow trunc" style="font-weight:600;color:var(--strong)">${esc(note.title)}</span>
-      ${
-        ui.confirmDelete
-          ? `<span class="mono muted">Delete?</span><button class="btn danger" data-act="delete-note" data-arg="${attr(note.name)}" ${ui.busy ? 'disabled' : ''}>Yes</button><button class="btn quiet" data-act="cancel-delete">No</button>`
-          : `<button class="btn danger" data-act="ask-delete" ${ui.busy ? 'disabled' : ''} aria-label="Delete note">${icons.trash()}</button>`
-      }</div>
+      ${ui.confirmDelete ? '' : `<button class="btn danger" data-act="ask-delete" ${ui.busy ? 'disabled' : ''} aria-label="Delete note">${icons.trash()}</button>`}</div>
+    ${
+      ui.confirmDelete
+        ? `<div class="row" style="padding-left:22px"><span class="mono muted" role="status">Delete this note?</span><button class="btn danger" data-act="delete-note" data-arg="${attr(note.name)}" aria-label="Yes, delete note" ${ui.busy ? 'disabled' : ''}>Yes</button><button class="btn quiet" data-act="cancel-delete">No</button></div>`
+        : ''
+    }
     <span class="mono muted" style="padding-left:22px">${esc(note.description)}${Number.isFinite(updated) ? ` · updated ${ago(updated)}` : ''}</span>
-    <div class="sec"><div class="md">${renderMarkdown(withoutTitleHeading(note))}</div></div>
+    <div class="sec"><div class="md">${renderMarkdown(withoutTitleHeading(note.content, note.title))}</div></div>
   </div>`
 }
 
@@ -529,7 +524,7 @@ function memoryTab(project: ProjectView): string {
       <div class="row between mono"><span class="muted">${project.notes.length} of ${NOTES_LIMIT} notes</span><span class="dim">Agents save notes here</span></div>
       <div class="bar"><span style="width:${percent}%;background:var(--working)"></span><span class="rest"></span></div>
     </div>
-    ${searchField('nq', ui.noteQuery, 'Search notes', false)}
+    ${searchField('nq', ui.noteQuery, `Search ${plural(project.notes.length, 'note')}`, false)}
     <div class="sec"><div class="gh">${square('var(--working)')}<span class="label">Notes</span>
       <span class="n">${filter ? plural(shown.length, 'match') : ''}</span></div>
       ${shown.length ? shown.map(noteRow).join('') : `<span class="muted" style="font-size:12px">No note matches “${esc(ui.noteQuery)}”.</span>`}
@@ -568,6 +563,8 @@ function view(): string {
 // ---------- rendering ----------
 
 const root = document.getElementById('root')!
+/** CSS selector to focus after the next render (the focused element is rebuilt, so focus would fall to body). */
+let focusAfter = ''
 
 function render(): void {
   const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
@@ -581,6 +578,10 @@ function render(): void {
       next.focus()
       if (selection && selection[0] !== null) next.setSelectionRange(selection[0], selection[1])
     }
+  }
+  if (focusAfter) {
+    document.querySelector<HTMLElement>(focusAfter)?.focus()
+    focusAfter = ''
   }
   if (document.scrollingElement) document.scrollingElement.scrollTop = scroll
 }
@@ -704,16 +705,19 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
       })
   },
   'close-note': () => {
+    if (ui.note) focusAfter = `[data-act="note"][data-arg="${CSS.escape(ui.note.name)}"]`
     ui.note = null
     ui.confirmDelete = false
     render()
   },
   'ask-delete': () => {
     ui.confirmDelete = true
+    focusAfter = '[data-act="cancel-delete"]'
     render()
   },
   'cancel-delete': () => {
     ui.confirmDelete = false
+    focusAfter = '[data-act="ask-delete"]'
     render()
   },
   'delete-note': (arg) =>
@@ -767,6 +771,7 @@ document.addEventListener('keydown', (event) => {
     else actions['close-note']!('', document.body)
   } else if (ui.noteQuery) {
     ui.noteQuery = ''
+    focusAfter = '#nq'
     render()
   }
 })
