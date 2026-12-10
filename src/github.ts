@@ -90,6 +90,8 @@ const describeFailure = (error: unknown): string => {
 export type PullRequestSource = {
   /** Pull requests of the repository at `root`, from the cache when it is fresh. */
   forProject(root: string, options?: { fresh?: boolean }): Promise<BranchPullRequests>
+  /** The pull request of one branch, wherever it is in the repository's history; null when none. */
+  forBranch?(root: string, branch: string): Promise<PullRequestInfo | null>
   /** Forget `root`'s cached answer, so the next read asks GitHub. */
   invalidate(root: string): void
 }
@@ -129,6 +131,10 @@ export const createPullRequestSource = (
         .finally(() => inFlight.delete(root))
       inFlight.set(root, request)
       return request
+    },
+    async forBranch(root, branch) {
+      const out = await run(['pr', 'list', '--state', 'all', '--head', branch, '--limit', '10', '--json', FIELDS], root)
+      return parsePullRequests(out).get(branch) ?? null
     },
     invalidate(root) {
       cache.delete(root)

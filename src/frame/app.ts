@@ -358,10 +358,10 @@ function historySection(history: ProjectSnapshot['history']): string {
   const open = ui.historyOpen
   const rows = history
     .map(
-      (entry) => `<button class="trow r" data-act="external" data-arg="${attr(entry.prUrl)}" title="${attr(`PR #${entry.prNumber} ${entry.prState.toLowerCase()}`)}">${icons.external()}
+      (entry) => `<button class="trow r" data-act="external" data-arg="${attr(entry.prUrl)}" aria-label="${attr(`${entry.name}, PR #${entry.prNumber} ${entry.prState.toLowerCase()}`)}">${icons.external()}
       <span class="ti">${esc(entry.name)}</span>
       <span class="br">${esc(entry.branch && entry.branch !== entry.name ? entry.branch : '')}</span>
-      <span class="tag">#${entry.prNumber} ${ago(entry.closedAt)}</span>
+      <span class="tag">#${entry.prNumber} ${entry.prState.toLowerCase()} ${ago(entry.closedAt)}</span>
     </button>`
     )
     .join('')
