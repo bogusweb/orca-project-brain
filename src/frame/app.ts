@@ -9,6 +9,7 @@ import { filterThreads, summarizeProgress } from '../overview.ts'
 import { BUNDLE_PROMPT } from '../import-prompt.ts'
 import { escapeHtml as esc, renderMarkdown } from './markdown.ts'
 import { icons } from './icons.ts'
+import { tabForKey } from './tab-keys.ts'
 
 type ProjectSnapshot = Extract<OverviewSnapshot, { kind: 'project' }>
 type Note = NoteSummary & { content: string }
@@ -228,7 +229,7 @@ function importCard(project: ProjectView): string {
 
 function tabs(): string {
   const tab = (id: Tab, label: string) =>
-    `<button role="tab" id="tab-${id}" aria-controls="panel-${id}" tabindex="${ui.tab === id ? 0 : -1}" data-act="tab" data-arg="${id}" aria-selected="${ui.tab === id}">${label}</button>`
+    `<button role="tab" id="tab-${id}" ${ui.tab === id ? `aria-controls="panel-${id}" ` : ''}tabindex="${ui.tab === id ? 0 : -1}" data-act="tab" data-arg="${id}" aria-selected="${ui.tab === id}">${label}</button>`
   return `<div class="tabs" role="tablist">${tab('threads', 'Threads')}${tab('context', 'Context')}${tab('memory', 'Memory')}</div>`
 }
 
@@ -558,6 +559,8 @@ function view(): string {
 
 const root = document.getElementById('root')!
 
+let pendingFocus: { act: string; arg: string } | null = null
+
 function render(): void {
   const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
   const focusId = active && root.contains(active) ? active.id : ''
@@ -573,11 +576,18 @@ function render(): void {
       next.focus()
       if (selection && selection[0] !== null) next.setSelectionRange(selection[0], selection[1])
     }
-  }
-  else if (focusAct) {
-    Array.from(root.querySelectorAll<HTMLElement>('[data-act]'))
-      .find((element) => element.dataset.act === focusAct && (element.dataset.arg ?? '') === focusArg)
-      ?.focus()
+  } else {
+    // A button that is disabled while busy cannot take focus: remember it and retry on a later render.
+    if (focusAct) pendingFocus = { act: focusAct, arg: focusArg }
+    else if (active && root.contains(active)) pendingFocus = null
+    if (pendingFocus) {
+      const { act, arg } = pendingFocus
+      const next = Array.from(root.querySelectorAll<HTMLElement>('[data-act]')).find(
+        (element) => element.dataset.act === act && (element.dataset.arg ?? '') === arg
+      )
+      next?.focus()
+      if (next && document.activeElement === next) pendingFocus = null
+    }
   }
   if (document.scrollingElement) document.scrollingElement.scrollTop = scroll
 }
@@ -748,14 +758,7 @@ root.addEventListener('change', (event) => {
 root.addEventListener('keydown', (event) => {
   const target = event.target as HTMLElement
   if (target.getAttribute('role') === 'tab') {
-    const order: Tab[] = ['threads', 'context', 'memory']
-    const at = order.indexOf(ui.tab)
-    const next =
-      event.key === 'ArrowRight' ? order[(at + 1) % order.length]
-      : event.key === 'ArrowLeft' ? order[(at + order.length - 1) % order.length]
-      : event.key === 'Home' ? order[0]
-      : event.key === 'End' ? order[order.length - 1]
-      : undefined
+    const next = tabForKey<Tab>(['threads', 'context', 'memory'], ui.tab, event.key)
     if (next) {
       event.preventDefault()
       actions.tab!(next, target)
