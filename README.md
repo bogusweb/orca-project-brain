@@ -44,19 +44,19 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/demo.gif" width="860" alt="Demo: the Projects panel in Orca switches from Threads to Context and Memory and opens the api-conventions note; then a Claude agent launched in the storefront project receives a project-context block with the goal, instructions and memory index in front of its first prompt and answers from it">
+  <img src="docs/images/demo.gif" width="860" alt="Demo: the Projects panel in Orca switches from Threads to Setup and Memory and opens the api-conventions note; then a Claude agent launched in the storefront project receives a project-context block with the goal, instructions and memory index in front of its first prompt and answers from it">
 </p>
 
 ## The panel
 
 <p align="center">
-  <img src="docs/images/panel-tabs.png" width="860" alt="The Projects panel's three tabs side by side: Threads, Context and Memory">
+  <img src="docs/images/panel-tabs.png" width="860" alt="The Projects panel's three tabs side by side: Threads, Setup and Memory">
 </p>
 
 | Tab | What you do there |
 | --- | --- |
 | **Threads** | Start a coordinator and see every workspace grouped by what it needs. Press one to open it. |
-| **Context** | Edit the goal, check the instructions size, turn context for agents on or off. |
+| **Setup** | Edit the goal, open the instructions file, add context to agents on or off, import a bundle. |
 | **Memory** | Filter, read and delete the notes agents saved. |
 
 <details>
@@ -65,7 +65,7 @@
 | | |
 | --- | --- |
 | ![Threads grouped by state](assets/screenshots/01-threads.png) | ![An opened thread with its agents](assets/screenshots/02-details.png) |
-| ![Context tab](assets/screenshots/03-context.png) | ![Memory tab](assets/screenshots/04-memory.png) |
+| ![Setup tab](assets/screenshots/03-context.png) | ![Memory tab](assets/screenshots/04-memory.png) |
 | ![Light and dark themes](assets/screenshots/05-light.png) | ![Opt-in per project](assets/screenshots/06-off.png) |
 
 </details>
@@ -75,7 +75,7 @@
 1. Install **Project Brain** from Orca's plugin catalog (Settings → Plugins).
 2. Open a project and press **Turn on** in the Projects panel (or run *Projects: Enable in this
    project* from the palette).
-3. Write a one-line goal in **Context**, then add your team rules to `INSTRUCTIONS.md`.
+3. Write a one-line goal in **Setup**, then add your team rules to `INSTRUCTIONS.md`.
 4. Start any agent. Its first prompt now begins with the project context, and it can save and
    read notes with the `project_context` tool.
 5. Optional: press **Start a coordinator** in **Threads** to let one agent plan and hand out the
@@ -133,7 +133,7 @@ rebuilds the memory index and moves the bundle to `inbox/imported/`.
 <details>
 <summary>Prompt to make a bundle with Claude</summary>
 
-Paste it into the Claude project you want to move (it is also in **Context → Import a project brain**):
+Paste it into the Claude project you want to move (it is also in **Setup → Import**):
 
 ```text
 Export everything you know about this project as a Project Brain bundle for Orca.

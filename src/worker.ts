@@ -706,6 +706,20 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     return { message: 'Opened the project bot.' }
   }) as never)
 
+  // Opens INSTRUCTIONS.md in Orca's editor. The file lives in the plugin's home, not in a workspace,
+  // so Orca may refuse the path; the panel then shows where the file is instead.
+  orca.panels?.handle?.('instructions.open' as never, (async () => {
+    const active = await activeWorkspace()
+    if (typeof active === 'string') throw new Error(active)
+    const path = projectPaths(homeRoot, active.project.projectId).instructions
+    try {
+      await call('editor.open', { workspaceId: active.workspaceId, path })
+    } catch (error) {
+      throw new Error(`Orca would not open it (${errorMessage(error)}). The file is ${path}`)
+    }
+    return { message: 'Opened INSTRUCTIONS.md in the editor.' }
+  }) as never)
+
   orca.panels?.handle?.('project.import' as never, (async ({ id }: { id: string }) => ({
     message: await runImport(String(id ?? ''))
   })) as never)
