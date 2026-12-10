@@ -260,3 +260,6 @@ export const filterThreads = <G extends { threads: readonly Thread[] }>(
     })
   }))
 }
+
+/** Coordinator agents from a worker answer; anything but a list counts as none. */
+export const asAgentList = (value: unknown): { id: string; name: string; default: boolean }[] => (Array.isArray(value) ? value : [])

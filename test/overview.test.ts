@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  asAgentList,
   classify,
   filterThreads,
   groupThreads,
@@ -158,4 +159,12 @@ test('filterThreads keeps threads that match every word, in name, branch, PR or 
   assert.deepEqual(names('#18'), ['b'])
   assert.deepEqual(names('feat'), ['a', 'b'])
   assert.deepEqual(names('nothing'), [])
+})
+
+test('asAgentList treats anything but a list as none, so render never maps a non-array', () => {
+  assert.deepEqual(asAgentList(undefined), [])
+  assert.deepEqual(asAgentList('claude'), [])
+  assert.deepEqual(asAgentList({}), [])
+  const list = [{ id: 'claude', name: 'Claude', default: true }]
+  assert.equal(asAgentList(list), list)
 })
