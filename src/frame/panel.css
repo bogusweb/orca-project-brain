@@ -7,8 +7,8 @@
   --text: #d9dbe0;
   --strong: #e4e6ea;
   --muted: #7b808a;
-  --dim: #6b707a;
-  --faint: #53575f;
+  --dim: #7a7f89;
+  --faint: #53575f; /* decoration only: 2.6:1, never text */
   --link: #8fb0f5;
   --field: rgba(255, 255, 255, 0.02);
   --focus: #3a5fa8;
@@ -17,6 +17,8 @@
   --waiting: #d9925a;
   --working: #5b8def;
   --ready: #6fbf8e;
+  --waiting-text: var(--waiting);
+  --ready-text: var(--ready);
   --landing: #4aa3b8;
   --idle: #8a8f98;
   --resolved: #a08fd8;
@@ -33,7 +35,7 @@
   --text: #2b2e33;
   --strong: #15171a;
   --muted: #6b707a;
-  --dim: #80858f;
+  --dim: #70757f;
   --faint: #9a9fa8;
   --link: #2f62d0;
   --field: rgba(0, 0, 0, 0.015);
@@ -43,6 +45,8 @@
   --waiting: #c47630;
   --working: #3a72e0;
   --ready: #3e9a64;
+  --waiting-text: #a55f1f;
+  --ready-text: #2f7d50;
   --landing: #2b8aa0;
   --idle: #8a8f98;
   --resolved: #8270c8;
@@ -63,7 +67,7 @@ select:focus { border-color: var(--focus); }
 button { cursor: pointer; }
 a, .link { color: var(--text); text-decoration: none; cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
 a:hover, .link:hover { color: var(--strong); }
-:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; border-radius: 3px; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; border-radius: 3px; }
 svg { flex: none; display: block; }
 
 .panel { padding: 16px 16px 20px; display: flex; flex-direction: column; gap: 12px; min-height: 100vh; }
@@ -71,8 +75,8 @@ svg { flex: none; display: block; }
 .mono { font: 11px/1.45 var(--mono); }
 .muted { color: var(--muted); }
 .dim { color: var(--dim); }
-.faint { color: var(--faint); }
-.cap { font: 10px/1.4 var(--mono); letter-spacing: 0.06em; color: var(--faint); text-transform: uppercase; }
+.faint { color: var(--muted); }
+.cap { font: 11px/1.4 var(--mono); letter-spacing: 0.06em; color: var(--muted); text-transform: uppercase; }
 .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -85,7 +89,7 @@ svg { flex: none; display: block; }
 .head h1 { margin: 0; font: 500 12.5px/1.4 var(--mono); color: var(--strong); }
 .head h1 .owner { color: var(--dim); font-weight: 400; }
 .state { font: 11px var(--mono); white-space: nowrap; flex: none; }
-.state.on { color: var(--ready); }
+.state.on { color: var(--ready-text); }
 .state.off { color: var(--dim); }
 
 /* Tabs */
@@ -121,8 +125,7 @@ textarea:focus { border-color: var(--focus); }
 /* Sections and rows */
 .sec { border-top: 1px solid var(--line); padding: 12px 0 10px; display: flex; flex-direction: column; gap: 2px; }
 .gh { display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0 0 6px; font: 600 12.5px var(--sans); color: var(--strong); width: 100%; text-align: left; }
-button.gh:hover .label { color: #fff; }
-:root.light button.gh:hover .label { color: #000; }
+button.gh:hover .label { color: var(--strong); }
 .gh .chev { color: var(--muted); }
 .gh .end { margin-left: auto; }
 .sq { width: 9px; height: 9px; border-radius: 2px; flex: none; }
@@ -148,7 +151,7 @@ a:focus-visible, .link:focus-visible { text-decoration: underline; text-underlin
 .extra { background: none; border: 0; width: 100%; text-align: left; color: inherit; }
 .extra:hover .ti { color: var(--strong); }
 .extra-body { padding: 4px 0 10px 22px; display: flex; flex-direction: column; gap: 8px; }
-.legend { font: 10.5px var(--mono); color: var(--faint); }
+.legend { font: 11px var(--mono); color: var(--muted); }
 .note-text { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 
 /* Cards */
@@ -168,7 +171,7 @@ a:focus-visible, .link:focus-visible { text-decoration: underline; text-underlin
 
 /* Status line */
 .status { display: flex; align-items: flex-start; gap: 8px; font: 11px/1.45 var(--mono); }
-.status.success { color: var(--ready); }
+.status.success { color: var(--ready-text); }
 .status.danger { color: var(--danger); }
 .status span { flex: 1; min-width: 0; }
 

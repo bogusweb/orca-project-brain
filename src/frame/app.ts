@@ -27,9 +27,11 @@ const GROUP_COLORS: Record<GroupId, string> = {
   idle: 'var(--idle)',
   resolved: 'var(--resolved)'
 }
+// Text variants: the light-theme waiting/ready fills are too pale for text.
+const MARK_COLORS: Record<GroupId, string> = { ...GROUP_COLORS, waiting: 'var(--waiting-text)', ready: 'var(--ready-text)' }
 const AGENT_COLORS: Record<AgentState, string> = {
-  blocked: 'var(--waiting)',
-  waiting: 'var(--waiting)',
+  blocked: 'var(--waiting-text)',
+  waiting: 'var(--waiting-text)',
   working: 'var(--working)',
   done: 'var(--dim)'
 }
@@ -281,7 +283,7 @@ function threadDetails(thread: Thread): string {
     ${when ? `<span class="mono dim">${esc(when)}</span>` : ''}
     ${agents ? `<span class="cap">Agents</span>${agents}` : '<span class="mono dim">no agent running here</span>'}${pr}
     <a class="pr-link" href="#" data-act="open-workspace" data-arg="${attr(thread.workspaceId)}">${icons.external()}Open workspace</a>
-    ${ui.opened?.id === thread.workspaceId ? `<span class="mono" style="color:${ui.opened.ok ? 'var(--ready)' : 'var(--danger)'}">${esc(ui.opened.text)}</span>` : ''}
+    ${ui.opened?.id === thread.workspaceId ? `<span class="mono" style="color:${ui.opened.ok ? 'var(--ready-text)' : 'var(--danger)'}">${esc(ui.opened.text)}</span>` : ''}
   </div>`
 }
 
@@ -291,7 +293,7 @@ function threadRow(thread: Thread): string {
   const active = thread.group === 'waiting' || thread.group === 'working'
   const lead = leadAgent(thread)
   const tag = thread.pr ? `#${thread.pr.number}` : thread.activeAt && !active ? duration(thread.activeAt) : ''
-  const markColor = thread.group === 'idle' ? 'var(--dim)' : color
+  const markColor = thread.group === 'idle' ? 'var(--dim)' : MARK_COLORS[thread.group]
   const sub =
     active && lead && !open
       ? `<div class="sub">${esc(`${lead.agent || 'agent'} · ${lead.title ?? thread.summary}`)}${thread.activeAt ? ` · ${duration(thread.activeAt)}` : ''}</div>`
@@ -324,7 +326,7 @@ function progressStrip(current: ProjectSnapshot): string {
   // One group alone makes a bar of one colour that says nothing: leave it out until there is a mix.
   if (progress.total === 0 || progress.segments.length < 2) return ''
   const live = [
-    progress.waitingAgents ? `<span style="color:var(--waiting)">${progress.waitingAgents} needs you</span>` : '',
+    progress.waitingAgents ? `<span style="color:var(--waiting-text)">${progress.waitingAgents} needs you</span>` : '',
     progress.workingAgents ? `<span style="color:var(--working)">${progress.workingAgents} running</span>` : ''
   ]
     .filter(Boolean)
