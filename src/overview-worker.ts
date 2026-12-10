@@ -105,6 +105,8 @@ export const registerOverview = (
   const now = options.now ?? Date.now
   /** Agents per workspace id, keyed by terminal id (or pane key when Orca names no terminal). */
   const agents = new Map<string, Map<string, AgentInfo>>()
+  /** Workspaces whose agents were read from a listing; one whose listing failed is only partly known. */
+  const listed = new Set<string>()
   let shown: Shown | undefined
   let postTimer: ReturnType<typeof setTimeout> | undefined
   let resyncTimer: ReturnType<typeof setTimeout> | undefined
@@ -133,7 +135,12 @@ export const registerOverview = (
         }))
       )
     )
-    for (const row of rows) agents.delete(row.id)
+    for (const row of rows) {
+      agents.delete(row.id)
+      // No terminals means no agents to miss; otherwise the listing must have succeeded.
+      if (row.status?.terminalCount === 0) listed.add(row.id)
+      else listed.delete(row.id)
+    }
     for (const list of lists) {
       if (list.status !== 'fulfilled') continue
       const byKey = new Map<string, AgentInfo>()
@@ -148,6 +155,7 @@ export const registerOverview = (
         })
       })
       agents.set(list.value.row.id, byKey)
+      listed.add(list.value.row.id)
     }
   }
 
@@ -257,6 +265,36 @@ export const registerOverview = (
     })
   }
 
+  /** The listing for this workspace failed earlier, so read it again and fold the missing agents in. */
+  const heal = (workspaceId: string): void => {
+    void call<{ agents: AgentRow[] }>('agents.list', { workspaceId })
+      .then((result) => {
+        const byKey = agents.get(workspaceId) ?? new Map<string, AgentInfo>()
+        result.agents.forEach((agent, index) => {
+          const key = agent.terminalId ?? `agent-${index}`
+          // An event already recorded is newer than the listing.
+          if (!byKey.has(key)) {
+            byKey.set(key, { key, title: agent.title, agent: agent.agent, state: agent.state, since: agent.stateStartedAt ?? null })
+          }
+        })
+        agents.set(workspaceId, byKey)
+        listed.add(workspaceId)
+        const done = [...byKey.values()].every((agent) => agent.state === 'done')
+        if (shown) {
+          shown = {
+            ...shown,
+            rows: shown.rows.map((row) =>
+              row.id === workspaceId && row.status
+                ? { ...row, status: { ...row.status, state: done ? 'done' : 'active' } }
+                : row
+            )
+          }
+        }
+        schedulePost()
+      })
+      .catch((error: unknown) => orca.log(`reading agents of ${workspaceId} failed: ${errorMessage(error)}`))
+  }
+
   const onAgentStatus = (event: AgentStatusEvent): void => {
     const view = shown
     const workspaceId = event.workspaceListId ?? event.workspaceId
@@ -278,14 +316,16 @@ export const registerOverview = (
     })
     agents.set(workspaceId, byKey)
     // The coarse workspace status is from the last listing; the agent's own state is newer.
+    const finished = listed.has(workspaceId) && [...byKey.values()].every((agent) => agent.state === 'done')
     shown = {
       ...view,
       rows: view.rows.map((row) =>
         row.id === workspaceId && row.status
-          ? { ...row, status: { ...row.status, state: 'active', lastActivityAt: event.receivedAt } }
+          ? { ...row, status: { ...row.status, state: finished ? 'done' : 'active', lastActivityAt: event.receivedAt } }
           : row
       )
     }
+    if (!listed.has(workspaceId)) heal(workspaceId)
     if (event.state === 'done') refreshPullRequests(shown)
     schedulePost()
   }

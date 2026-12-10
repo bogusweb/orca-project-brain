@@ -30,7 +30,7 @@ const openPr: PullRequestInfo = {
 type Row = { id: string; name: string; projectId?: string | null; path: string; branch: string | null; hostId: string | null }
 
 const setup = (
-  options: { enabled?: boolean; refuseIncludeStatus?: boolean; focused?: string; extraRows?: Row[]; registered?: string[] } = {}
+  options: { enabled?: boolean; refuseIncludeStatus?: boolean; failAgentsOnce?: boolean; focused?: string; extraRows?: Row[]; registered?: string[] } = {}
 ) => {
   const extraRows: Row[] = [...(options.extraRows ?? [])]
   const registered = new Set(options.registered ?? ['ws-a', 'ws-b'])
@@ -39,6 +39,7 @@ const setup = (
   const posts: { event: string; payload: any }[] = []
   const calls: { method: string; params: any }[] = []
   let prReads = 0
+  let agentsFailed = false
   const status = (state: string) => ({ state, unread: false, terminalCount: 1, lastActivityAt: 10 })
   const host = async (method: string, params: any) => {
     calls.push({ method, params })
@@ -60,6 +61,10 @@ const setup = (
       }
     }
     if (method === 'agents.list') {
+      if (options.failAgentsOnce && !agentsFailed) {
+        agentsFailed = true
+        throw new Error('agents.list failed')
+      }
       return params.workspaceId === 'ws-a'
         ? { agents: [{ terminalId: 't1', title: 'Build overview', agent: 'claude', state: 'working', stateStartedAt: 10 }] }
         : { agents: [] }
@@ -128,7 +133,7 @@ test('an agent event moves a workspace without a new request', async () => {
 
   events.get('agent.status.changed')!({ workspaceId: 'ws-a', paneKey: 'tab:1', terminalId: 't1', state: 'done', receivedAt: 60 })
   await new Promise((resolve) => setTimeout(resolve, 300))
-  assert.equal(groupOf(posts.at(-1)!.payload, 'ws-a'), 'idle')
+  assert.equal(groupOf(posts.at(-1)!.payload, 'ws-a'), 'resolved')
 })
 
 test('events for other workspaces are ignored', async () => {
@@ -192,4 +197,13 @@ test('a new workspace is listed on resync', async () => {
   service.resync()
   await new Promise((resolve) => setTimeout(resolve, 700))
   assert.equal(posts.length, 1)
+})
+
+test('a done agent does not finish a workspace whose agent listing failed', async () => {
+  const { handlers, events, posts } = setup({ failAgentsOnce: true })
+  await handlers.get('overview.get')!({})
+  events.get('agent.status.changed')!({ workspaceId: 'ws-a', paneKey: 'tab:1', terminalId: 't2', state: 'done', receivedAt: 60 })
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  // the re-read finds t1 still working
+  assert.equal(groupOf(posts.at(-1)!.payload, 'ws-a'), 'working')
 })
