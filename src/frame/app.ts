@@ -156,22 +156,34 @@ async function loadProject(): Promise<void> {
 }
 
 let overviewTicket = 0
-async function loadOverview(fresh = false): Promise<void> {
+let overviewLoadedAt = 0
+async function loadOverview(fresh = false, quiet = false): Promise<void> {
   const ticket = ++overviewTicket
-  ui.overviewLoading = true
-  render()
+  let changed = true
+  // A quiet reload (window focus) shows no spinner, so the panel renders once, and only if it changed.
+  if (!quiet) {
+    ui.overviewLoading = true
+    render()
+  }
   try {
     const next = (await request('overview.get', { fresh })) as OverviewSnapshot
     if (ticket !== overviewTicket) return
+    overviewLoadedAt = Date.now()
+    changed = !quiet || JSON.stringify({ ...next, updatedAt: 0 }) !== JSON.stringify({ ...ui.overview, updatedAt: 0 })
+    if (!changed) return
     ui.overview = next
     ui.overviewError = null
   } catch (error) {
     if (ticket !== overviewTicket) return
+    if (quiet) {
+      changed = false
+      return
+    }
     ui.overviewError = (error as Error).message
   } finally {
     if (ticket === overviewTicket) {
       ui.overviewLoading = false
-      render()
+      if (!quiet || changed) render()
     }
   }
 }
@@ -878,6 +890,17 @@ orca.plugin.on('project.changed', () => void loadProject())
 orca.plugin.on('overview.changed', (next) => {
   ui.overview = next as OverviewSnapshot
   render()
+})
+// A pull request merged on GitHub sends no event: when the person comes back to the Threads tab,
+// read pull requests again, past the 60 s cache (at most every 5 s, as focus can flip quickly).
+const refreshOnReturn = (): void => {
+  if (ui.tab !== 'threads' || ui.overview?.kind !== 'project' || ui.overviewLoading) return
+  if (Date.now() - overviewLoadedAt < 5000) return
+  void loadOverview(true, true)
+}
+window.addEventListener('focus', refreshOnReturn)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshOnReturn()
 })
 // Fires once on subscribe with the current workspace, then on every focus change.
 orca.on('workspace.changed', () => {

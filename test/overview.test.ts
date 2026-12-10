@@ -67,7 +67,7 @@ test('pull request state decides when no agent is busy', () => {
   assert.equal(classify(thread({ pr: pr({ state: 'MERGED' }) })), 'resolved')
   assert.equal(classify(thread({ pr: pr({ state: 'CLOSED' }) })), 'resolved')
   assert.equal(classify(thread({ pr: pr({ isDraft: true }) })), 'idle')
-  assert.equal(classify(thread({ agents: [agent('done')] })), 'idle')
+  assert.equal(classify(thread({ agents: [agent('done')] })), 'resolved')
 })
 
 test('summaries name the agent and the pull request', () => {
@@ -185,4 +185,17 @@ test('history counts as resolved and is capped', () => {
   const many = recordHistory([], Array.from({ length: HISTORY_LIMIT + 5 }, (_, i) => merged(i)), 1)!
   assert.equal(many.length, HISTORY_LIMIT)
   assert.equal(recordHistory(many, [merged(0)], 2), null)
+})
+
+test('finished work with no open pull request is Resolved', () => {
+  assert.equal(classify(thread({ status: { state: 'done', lastActivityAt: 1 } })), 'resolved')
+  assert.equal(classify(thread({ agents: [agent('done'), agent('done')] })), 'resolved')
+  assert.equal(classify(thread({ agents: [agent('done')], pr: pr({ state: 'MERGED' }) })), 'resolved')
+  assert.equal(classify(thread({ agents: [agent('done')], pr: pr({ state: 'CLOSED' }) })), 'resolved')
+  // an open PR still waits on review, a draft is unfinished, and no agents means nothing ran
+  assert.equal(classify(thread({ agents: [agent('done')], pr: pr() })), 'ready')
+  assert.equal(classify(thread({ agents: [agent('done')], pr: pr({ isDraft: true }) })), 'idle')
+  assert.equal(classify(thread({ status: { state: 'inactive', lastActivityAt: 1 } })), 'idle')
+  const groups = groupThreads([thread({ status: { state: 'done', lastActivityAt: 1 } })])
+  assert.equal(summarizeProgress(groups).resolved, 1)
 })

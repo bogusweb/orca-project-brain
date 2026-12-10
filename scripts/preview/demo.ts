@@ -69,6 +69,10 @@ const threads: ThreadInput[] = [
   thread('flaky', 'Fix flaky checkout tests', 'fix/flaky-checkout', {
     pr: pr(128, 'Fix flaky checkout tests', { state: 'MERGED' })
   }),
+  thread('review', 'Review PR 50', 'review-pr-50', {
+    agents: [agent('t8', 'claude', 'Reviewed the PR', 'done', 9)],
+    status: { state: 'done', lastActivityAt: now - 9 * min }
+  }),
   thread('rate', 'Rate-limit public endpoints', 'feat/rate-limit', {
     pr: pr(124, 'Rate-limit public endpoints', { state: 'MERGED' })
   })
