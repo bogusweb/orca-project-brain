@@ -15,6 +15,7 @@
   --btn-bg: #18233a;
   --btn-fg: #a9c1f7;
   --waiting: #d9925a;
+  --waiting-text: #d9925a;
   --working: #5b8def;
   --ready: #6fbf8e;
   --waiting-text: var(--waiting);
@@ -45,6 +46,7 @@
   --btn-bg: #eaf0fd;
   --btn-fg: #2a56b8;
   --waiting: #c47630;
+  --waiting-text: #9a5a1c;
   --working: #3a72e0;
   --ready: #3e9a64;
   --waiting-text: #a55f1f;

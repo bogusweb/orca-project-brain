@@ -395,13 +395,13 @@ function threadsView(): string {
 /** Two compact buttons above the thread list; the one pressed opens its form right under the bar. */
 function actionBar(project: ProjectView): string {
   const button = (id: Exclude<Extra, null>, icon: string, label: string, title: string) =>
-    `<button class="btn quiet${ui.extra === id ? ' on' : ''}" data-act="extra" data-arg="${id}" aria-expanded="${ui.extra === id}" title="${attr(title)}">${icon}${label}</button>`
+    `<button class="btn quiet${ui.extra === id ? ' on' : ''}" data-act="extra" data-arg="${id}" aria-expanded="${ui.extra === id}" aria-controls="extra-body" title="${attr(title)}">${icon}${label}</button>`
   const bot = project.bot
   return `<div class="actions"><div class="row">
       ${button('bot', icons.bot(), 'Project bot', bot ? bot.name : 'Coordinates from chat, Slack and GitHub')}
       ${button('coordinator', icons.play(), 'Start a coordinator', `${project.coordinatorAgent} plans and hands out tasks`)}
     </div>
-    ${ui.extra ? `<div class="extra-body">${ui.extra === 'bot' ? botBody(project) : coordinatorBody(project)}</div>` : ''}
+    ${ui.extra ? `<div class="extra-body" id="extra-body">${ui.extra === 'bot' ? botBody(project) : coordinatorBody(project)}</div>` : ''}
   </div>`
 }
 
@@ -470,7 +470,7 @@ function setupTab(project: ProjectView): string {
       'var(--working)',
       'every agent reads it first',
       `<div class="field"><input id="goal" data-model="goal" value="${attr(draft)}" maxlength="280" placeholder="One sentence every agent reads first" aria-label="Project goal" ${off ? 'disabled' : ''}>
-        <button class="btn quiet save" data-act="save-goal" ${dirty && !ui.busy ? '' : 'disabled'}>Save</button></div>
+        <button class="btn quiet save" data-act="save-goal" ${dirty && !ui.busy && !off ? '' : 'disabled'}>Save</button></div>
        ${dirty ? '<span class="mono unsaved">Unsaved · Enter to save</span>' : ''}`
     )}
     ${section(
@@ -500,12 +500,12 @@ function setupTab(project: ProjectView): string {
       'var(--resolved)',
       'a project brain from a bundle',
       `<div class="row between"><span class="note-text">Bring a project over from a bundle.</span>
-        <button class="link-btn" data-act="import-help" aria-expanded="${help}">How to import</button></div>
+        <button class="link-btn" data-act="import-help" aria-expanded="${help}" aria-controls="import-body">How to import</button></div>
        ${
          help
-           ? `<span class="note-text">Put a bundle (a .zip or a folder with bundle.json) in <span class="mono">${esc(shortPath(project.inboxPath))}</span>. It shows up above the tabs; nothing is imported until you press Import.</span>
+           ? `<div class="col" id="import-body"><span class="note-text">Put a bundle (a .zip or a folder with bundle.json) in <span class="mono">${esc(shortPath(project.inboxPath))}</span>. It shows up above the tabs; nothing is imported until you press Import.</span>
               <div class="row between"><span class="cap">Prompt for Claude</span><button class="btn quiet" data-act="copy-prompt">${icons.copy()}${ui.copied ? 'Copied' : 'Copy'}</button></div>
-              <pre>${esc(BUNDLE_PROMPT)}</pre>`
+              <pre>${esc(BUNDLE_PROMPT)}</pre></div>`
            : ''
        }`
     )}
@@ -699,12 +699,15 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
     const enabled = ui.panel?.project?.enabled ?? false
     void run(() => request('project.setEnabled', { enabled: !enabled }))
   },
-  'save-goal': () =>
+  'save-goal': () => {
+    // Nothing edited: ui.goalDraft is null, and saving then would wipe the goal.
+    if (ui.goalDraft === null) return
     void run(async () => {
       const result = await request('project.setGoal', { goal: ui.goalDraft ?? '' })
       ui.goalDraft = null
       return result
-    }),
+    })
+  },
   'open-instructions': () => void run(() => request('instructions.open', {})),
   'import-help': () => {
     ui.importHelp = !ui.importHelp

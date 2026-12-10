@@ -48,6 +48,8 @@ const fakeOrca = (options: { repo: string; settings?: Record<string, unknown>; f
           launches.push(decision)
           return { terminalId: 't-coord' }
         }
+        // Orca opens only files of a workspace; the project home is not one.
+        if (method === 'editor.open') throw new Error('path is outside the workspace')
         return results[method]
       }
     },
@@ -344,4 +346,10 @@ test('with Orca\'s CLI the coordinator starts through orca agent launch, with th
   const prompt = launch[launch.indexOf('--prompt') + 1]!
   assert.match(prompt, /Project goal: Ship v1[\s\S]*## Your role[\s\S]*Plan P3/)
   assert.equal(launches.length, 0, 'no terminal launch')
+})
+
+test('Open instructions names the file when Orca refuses to open it', async () => {
+  const { requests, paths } = await setup()
+  await requests.get('project.setEnabled')!({ enabled: true })
+  await assert.rejects(requests.get('instructions.open')!({}), (error: Error) => error.message.includes(paths.instructions))
 })

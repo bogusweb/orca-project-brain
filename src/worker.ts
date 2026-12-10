@@ -720,7 +720,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     return { message: 'Opened INSTRUCTIONS.md in the editor.' }
   }) as never)
 
-  orca.panels?.handle?.('project.import' as never,(async ({ id }: { id: string }) => ({
+  orca.panels?.handle?.('project.import' as never, (async ({ id }: { id: string }) => ({
     message: await runImport(String(id ?? ''))
   })) as never)
 
