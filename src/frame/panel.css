@@ -131,6 +131,7 @@ button.gh:hover .label { color: #fff; }
 .r { display: flex; align-items: center; gap: 9px; padding: 5px 0 5px 18px; font-size: 12.5px; min-width: 0; }
 .r.flush { padding-left: 0; }
 .ti { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); min-width: 0; flex: 0 1 auto; }
+.note-title { max-width: 55%; }
 .br { font: 11px var(--mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; min-width: 0; }
 .tag { font: 11px var(--mono); color: var(--dim); flex: none; }
 .mark { font: 11px var(--mono); flex: none; width: 14px; text-align: right; }
