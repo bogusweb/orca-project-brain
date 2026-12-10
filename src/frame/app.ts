@@ -63,6 +63,7 @@ const ui = {
   panel: null as PanelState | null,
   overview: null as OverviewSnapshot | null,
   overviewError: null as string | null,
+  historyOpen: false,
   overviewLoading: false,
   status: null as { tone: 'success' | 'danger'; text: string } | null,
   busy: false,
@@ -351,8 +352,30 @@ function groupSection(group: ProjectSnapshot['groups'][number], forceOpen: boole
   </div>`
 }
 
+/** Threads whose workspace is gone: one collapsed group, each row opens its pull request. */
+function historySection(history: ProjectSnapshot['history']): string {
+  if (history.length === 0) return ''
+  const open = ui.historyOpen
+  const rows = history
+    .map(
+      (entry) => `<button class="trow r" data-act="external" data-arg="${attr(entry.prUrl)}" aria-label="${attr(`${entry.name}, PR #${entry.prNumber} ${entry.prState.toLowerCase()}`)}">${icons.external()}
+      <span class="ti">${esc(entry.name)}</span>
+      <span class="br">${esc(entry.branch && entry.branch !== entry.name ? entry.branch : '')}</span>
+      <span class="tag">#${entry.prNumber} ${entry.prState.toLowerCase()} ${ago(entry.closedAt)}</span>
+    </button>`
+    )
+    .join('')
+  return `<div class="sec">
+    <button class="gh" data-act="history" aria-expanded="${open}">
+      <span class="chev">${open ? icons.chevronDown() : icons.chevronRight()}</span>${square(GROUP_COLORS.resolved)}<span class="label">Done · ${history.length}</span>
+      <span class="n end">workspace removed</span>
+    </button>
+    ${open ? rows : ''}
+  </div>`
+}
+
 function progressStrip(current: ProjectSnapshot): string {
-  const progress = summarizeProgress(current.groups)
+  const progress = summarizeProgress(current.groups, current.history.length)
   // One group alone makes a bar of one colour that says nothing: leave it out until there is a mix.
   if (progress.total === 0 || progress.segments.length < 2) return ''
   const live = [
@@ -364,7 +387,7 @@ function progressStrip(current: ProjectSnapshot): string {
     .filter(Boolean)
     .join(' ')
   return `<div class="col">
-    <div class="row between mono"><span class="muted">${progress.resolved} of ${plural(progress.total, 'thread')} resolved</span><span>${live}</span></div>
+    <div class="row between mono"><span class="muted">${progress.resolved} resolved, ${progress.total - progress.resolved} active</span><span>${live}</span></div>
     <div class="bar">${progress.segments
       .map((segment) => `<span title="${attr(`${segment.label}: ${segment.count} (${segment.share}%)`)}" style="width:${segment.share}%;background:${GROUP_COLORS[segment.id]}"></span>`)
       .join('')}</div>
@@ -391,12 +414,12 @@ function threadsView(): string {
   const searching = ui.query.trim() !== ''
   const groups = filterThreads(all, ui.query).filter((group) => group.threads.length > 0)
   const body =
-    all.length === 0
+    all.length === 0 && current.history.length === 0
       ? `<div class="card dashed"><span class="title" style="font-weight:500">No threads yet</span>
          <span class="text">Workspaces of this project show up here with their agents and pull requests.</span></div>`
-      : groups.length === 0
+      : groups.length === 0 && (searching || current.history.length === 0)
         ? `<span class="muted" style="font-size:12px">No thread matches “${esc(ui.query)}”.</span>`
-        : `<div>${groups.map((group) => groupSection(group, searching)).join('')}</div>`
+        : `<div>${groups.map((group) => groupSection(group, searching)).join('')}${searching ? '' : historySection(current.history)}</div>`
   return `${progressStrip(current)}
     ${searchField('q', ui.query, 'Search threads', true)}
     ${ui.overviewError ? `<div class="status danger" role="alert"><span>${esc(ui.overviewError)}</span></div>` : ''}
@@ -656,6 +679,10 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
     render()
   },
   refresh: () => void loadOverview(true),
+  history: () => {
+    ui.historyOpen = !ui.historyOpen
+    render()
+  },
   group: (arg) => {
     const id = arg as GroupId
     const open = ui.folded[id] ?? !FOLDED_AT_START.has(id)

@@ -2,10 +2,16 @@
 // grouped by state, and posts a new snapshot whenever an agent changes state, so a workspace moves
 // between groups without the panel asking again.
 
+import { mkdir, rename } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createPullRequestSource, type BranchPullRequests, type PullRequestSource } from './github.ts'
 import {
+  classify,
   groupThreads,
+  recordHistory,
+  type HistoryEntry,
+  type PullRequestInfo,
   repoFromUrl,
   type AgentInfo,
   type AgentState,
@@ -13,6 +19,7 @@ import {
   type ThreadInput,
   type WorkspaceStatusState
 } from './overview.ts'
+import { projectPaths, readTextOrNull, writeTextAtomic } from './home.ts'
 import { isBotHome, isLocalWorkspace } from './registry.ts'
 import type { ProjectState } from './worker.ts'
 
@@ -60,6 +67,8 @@ export type OverviewDeps = {
 }
 
 export type OverviewOptions = {
+  /** Where project homes live; finished threads are kept in `history.json` there. Without it, not kept. */
+  homeRoot?: string
   pullRequests?: PullRequestSource
   now?: () => number
 }
@@ -78,6 +87,7 @@ type Shown = {
   projectRoot: string
   rows: WorkspaceRow[]
   prs: BranchPullRequests
+  history: HistoryEntry[]
 }
 
 const firstRepo = (byBranch: BranchPullRequestMap | undefined): string | null => {
@@ -171,10 +181,12 @@ export const registerOverview = (
       agents: [...(agents.get(row.id)?.values() ?? [])],
       pr: (row.branch && byBranch?.get(row.branch)) || null
     }))
+    const listed = new Set(view.rows.map((row) => row.id))
     return {
       kind: 'project',
       projectName: view.projectName,
       groups: groupThreads(inputs),
+      history: view.history.filter((entry) => !listed.has(entry.workspaceId)),
       repo: firstRepo(byBranch),
       prStatus:
         view.prs.kind === 'ok' ? { kind: 'ok' } : { kind: 'unavailable', reason: view.prs.reason },
@@ -208,6 +220,106 @@ export const registerOverview = (
     return local.filter((row) => row.id === workspaceId)
   }
 
+  /** A removed workspace whose pull request had not merged yet; looked at again until it does. */
+  type Pending = { workspaceId: string; name: string; branch: string; removedAt: number }
+  type Store = { history: HistoryEntry[]; pending: Pending[] }
+  const stores = new Map<string, Store>()
+  const lookedUp = new Map<string, number>()
+  let writes: Promise<unknown> = Promise.resolve()
+
+  const historyFile = (project: ProjectState): string | null =>
+    options.homeRoot ? join(projectPaths(options.homeRoot, project.projectId).dir, 'history.json') : null
+
+  /** A broken file is moved to `history.json.bad`, never overwritten. */
+  const loadStore = async (project: ProjectState): Promise<Store> => {
+    const file = historyFile(project)
+    const text = file ? await readTextOrNull(file).catch(() => null) : null
+    if (!file || text === null) return { history: [], pending: [] }
+    try {
+      const parsed = JSON.parse(text) as Partial<Store> | HistoryEntry[]
+      const store = Array.isArray(parsed) ? { history: parsed, pending: [] } : parsed
+      if (!Array.isArray(store.history) || (store.pending && !Array.isArray(store.pending))) throw new Error('bad shape')
+      return { history: store.history, pending: store.pending ?? [] }
+    } catch {
+      await rename(file, `${file}.bad`).catch(() => undefined)
+      orca.log(`${file} was unreadable; kept as history.json.bad`)
+      return { history: [], pending: [] }
+    }
+  }
+
+  const PENDING_LIMIT = 30
+  const PENDING_MAX_AGE_MS = 30 * 24 * 3_600_000
+  const LOOKUP_EVERY_MS = 60_000
+
+  /**
+   * Keeps resolved threads in the history. A workspace removed before its pull request merged waits
+   * in `pending` and is checked again on later snapshots; a pull request beyond the newest list is
+   * looked up by branch.
+   */
+  const keepFinishedNow = async (
+    project: ProjectState,
+    rows: readonly WorkspaceRow[],
+    prs: BranchPullRequests,
+    before: Shown | undefined
+  ): Promise<HistoryEntry[]> => {
+    const store = stores.get(project.projectId) ?? (await loadStore(project))
+    stores.set(project.projectId, store)
+    const byBranch = prs.kind === 'ok' ? prs.byBranch : undefined
+    const listed = new Set(rows.map((row) => row.id))
+    const at = now()
+    const gone = before?.projectRoot === project.projectRoot ? before.rows.filter((row) => !listed.has(row.id)) : []
+    let pending: Pending[] = store.pending.filter((item) => !listed.has(item.workspaceId) && at - item.removedAt < PENDING_MAX_AGE_MS)
+    for (const row of gone) {
+      if (row.branch && !pending.some((item) => item.workspaceId === row.id)) {
+        pending.push({ workspaceId: row.id, name: row.name, branch: row.branch, removedAt: at })
+      }
+    }
+    pending = pending.slice(-PENDING_LIMIT)
+    const inputs = (items: readonly { id: string; name: string; branch: string | null }[], prOf: (branch: string) => Promise<PullRequestInfo | null>) =>
+      Promise.all(items.map(async (item) => ({ workspaceId: item.id, name: item.name, branch: item.branch, agents: [], pr: item.branch ? await prOf(item.branch) : null })))
+    const fromList = async (branch: string): Promise<PullRequestInfo | null> => byBranch?.get(branch) ?? null
+    const fromGitHub = async (branch: string): Promise<PullRequestInfo | null> => {
+      const known = byBranch?.get(branch)
+      if (known || prs.kind !== 'ok' || !pullRequests.forBranch) return known ?? null
+      const key = `${project.projectRoot}#${branch}`
+      if (at - (lookedUp.get(key) ?? -Infinity) < LOOKUP_EVERY_MS) return null
+      lookedUp.set(key, at)
+      return pullRequests.forBranch(project.projectRoot, branch).catch(() => null)
+    }
+    const found = [
+      ...(await inputs(rows, fromList)),
+      ...(await inputs(pending.map((item) => ({ id: item.workspaceId, name: item.name, branch: item.branch })), fromGitHub))
+    ].filter((input) => classify(input) === 'resolved')
+    const next = recordHistory(store.history, found, at)
+    const resolvedIds = new Set(found.map((input) => input.workspaceId))
+    const stillPending = pending.filter((item) => !resolvedIds.has(item.workspaceId))
+    const changed = next !== null || stillPending.length !== store.pending.length || stillPending.some((item, i) => item !== store.pending[i])
+    store.history = next ?? store.history
+    store.pending = stillPending
+    const file = historyFile(project)
+    if (changed && file) {
+      try {
+        await mkdir(dirname(file), { recursive: true })
+        await writeTextAtomic(file, `${JSON.stringify(store, null, 2)}\n`)
+      } catch (error) {
+        orca.log(`saving the thread history failed: ${errorMessage(error)}`)
+      }
+    }
+    return store.history
+  }
+
+  /** One at a time, so two overlapping snapshots never overwrite each other's additions. */
+  const keepFinished = (
+    project: ProjectState,
+    rows: readonly WorkspaceRow[],
+    prs: BranchPullRequests,
+    before: Shown | undefined
+  ): Promise<HistoryEntry[]> => {
+    const run = writes.then(() => keepFinishedNow(project, rows, prs, before))
+    writes = run.catch(() => undefined)
+    return run
+  }
+
   const snapshot = async ({ fresh = false } = {}): Promise<OverviewSnapshot> => {
     const context = await call<{ workspaceId?: string } | null>('workspace.readContext')
     if (!context?.workspaceId) {
@@ -237,7 +349,8 @@ export const registerOverview = (
       pullRequests.forProject(project.projectRoot, { fresh }),
       loadAgents(rows)
     ])
-    shown = { projectName: project.name, projectRoot: project.projectRoot, rows, prs }
+    const history = await keepFinished(project, rows, prs, shown)
+    shown = { projectName: project.name, projectRoot: project.projectRoot, rows, prs, history }
     return compose(shown)
   }
 

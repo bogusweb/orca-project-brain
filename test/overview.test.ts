@@ -5,6 +5,8 @@ import {
   classify,
   filterThreads,
   groupThreads,
+  HISTORY_LIMIT,
+  recordHistory,
   repoFromUrl,
   summarizeProgress,
   pickPullRequest,
@@ -171,6 +173,18 @@ test('asAgentList treats anything but a list as none, so render never maps a non
   assert.deepEqual(asAgentList({}), [])
   const list = [{ id: 'claude', name: 'Claude', default: true }]
   assert.equal(asAgentList(list), list)
+})
+
+test('history counts as resolved and is capped', () => {
+  const groups = groupThreads([{ workspaceId: 'a', name: 'a', branch: 'a', agents: [{ key: 'k', title: null, agent: null, state: 'working', since: 1 }], pr: null }])
+  const progress = summarizeProgress(groups, 3)
+  assert.equal(progress.resolved, 3)
+  assert.equal(progress.total, 4)
+  assert.equal(progress.segments.reduce((sum, s) => sum + s.share, 0), 100)
+  const merged = (n: number) => ({ workspaceId: `w${n}`, name: 'x', branch: null, agents: [], pr: { number: n, title: '', url: '', state: 'MERGED' as const, isDraft: false, reviewDecision: '', autoMerge: false, updatedAt: '' } })
+  const many = recordHistory([], Array.from({ length: HISTORY_LIMIT + 5 }, (_, i) => merged(i)), 1)!
+  assert.equal(many.length, HISTORY_LIMIT)
+  assert.equal(recordHistory(many, [merged(0)], 2), null)
 })
 
 test('finished work with no open pull request is Resolved', () => {

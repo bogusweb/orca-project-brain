@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { PullRequestSource } from '../src/github.ts'
-import type { PullRequestInfo } from '../src/overview.ts'
+import { summarizeProgress, type PullRequestInfo } from '../src/overview.ts'
 import { registerOverview } from '../src/overview-worker.ts'
 import type { ProjectState } from '../src/worker.ts'
 
@@ -199,6 +202,38 @@ test('a new workspace is listed on resync', async () => {
   assert.equal(posts.length, 1)
 })
 
+test('keeps finished threads after their workspace is removed', async () => {
+  const homeRoot = await mkdtemp(join(tmpdir(), 'history-'))
+  const merged = { ...openPr, number: 7, state: 'MERGED' as const, updatedAt: '2026-12-01T00:00:00Z' }
+  const rows: any[] = [
+    { id: 'ws-done', name: 'done', projectId: 'p', path: '/repo-done', branch: 'done', hostId: 'local' },
+    { id: 'ws-open', name: 'open', projectId: 'p', path: '/repo-open', branch: 'open', hostId: 'local' }
+  ]
+  const make = () =>
+    registerOverview(
+      {
+        host: { call: async (method: string) => (method === 'workspace.readContext' ? { workspaceId: 'ws-open' } : method === 'workspace.list' ? { workspaces: rows } : { agents: [] }) },
+        events: { on: () => undefined },
+        panels: { handle: () => undefined, post: () => undefined },
+        log: () => undefined
+      } as any,
+      { projectForWorkspace: () => project(), lookUpProject: async () => project() },
+      {
+        homeRoot,
+        pullRequests: { forProject: async () => ({ kind: 'ok', byBranch: new Map([['done', merged], ['open', openPr]]) }), invalidate: () => undefined }
+      }
+    )
+  const first = await make().snapshot()
+  assert.equal(first.kind === 'project' && first.history.length, 0, 'still listed, so not history')
+  rows.shift()
+  const second = await make().snapshot() // a fresh service: history comes from the disk
+  assert.equal(second.kind, 'project')
+  if (second.kind !== 'project') return
+  assert.deepEqual(second.history.map((entry) => [entry.name, entry.prNumber, entry.prState]), [['done', 7, 'MERGED']])
+  assert.equal(summarizeProgress(second.groups, second.history.length).resolved, 1)
+  await rm(homeRoot, { recursive: true })
+})
+
 test('a done agent does not finish a workspace whose agent listing failed', async () => {
   const { handlers, events, posts } = setup({ failAgentsOnce: true })
   await handlers.get('overview.get')!({})
@@ -206,4 +241,60 @@ test('a done agent does not finish a workspace whose agent listing failed', asyn
   await new Promise((resolve) => setTimeout(resolve, 300))
   // the re-read finds t1 still working
   assert.equal(groupOf(posts.at(-1)!.payload, 'ws-a'), 'working')
+})
+
+const historyService = (homeRoot: string, rows: any[], prs: Map<string, PullRequestInfo>, forBranch?: (branch: string) => PullRequestInfo | null) =>
+  registerOverview(
+    {
+      host: { call: async (method: string) => (method === 'workspace.readContext' ? { workspaceId: 'ws-open' } : method === 'workspace.list' ? { workspaces: rows } : { agents: [] }) },
+      events: { on: () => undefined },
+      panels: { handle: () => undefined, post: () => undefined },
+      log: () => undefined
+    } as any,
+    { projectForWorkspace: () => project(), lookUpProject: async () => project() },
+    {
+      homeRoot,
+      pullRequests: { forProject: async () => ({ kind: 'ok', byBranch: prs }), forBranch: async (_root, branch) => forBranch?.(branch) ?? null, invalidate: () => undefined }
+    }
+  )
+
+const historyRows = (): any[] => [
+  { id: 'ws-gone', name: 'gone', projectId: 'p', path: '/repo-gone', branch: 'gone', hostId: 'local' },
+  { id: 'ws-open', name: 'open', projectId: 'p', path: '/repo-open', branch: 'open', hostId: 'local' }
+]
+
+test('a removed workspace whose pull request merges later, or is older than the PR list, is kept', async () => {
+  const homeRoot = await mkdtemp(join(tmpdir(), 'history-'))
+  const rows = historyRows()
+  const prs = new Map([['gone', { ...openPr, number: 5 }]])
+  let older: PullRequestInfo | null = null
+  const service = historyService(homeRoot, rows, prs, () => older)
+  await service.snapshot()
+  rows.shift()
+  const open = await service.snapshot()
+  assert.equal(open.kind === 'project' && open.history.length, 0, 'PR still open: pending, not history')
+  prs.set('gone', { ...openPr, number: 5, state: 'MERGED' })
+  const merged = await service.snapshot()
+  assert.deepEqual(merged.kind === 'project' && merged.history.map((e) => e.prNumber), [5])
+
+  // a removed workspace whose PR is not in the newest list is looked up by branch
+  const rows2 = historyRows()
+  const service2 = historyService(homeRoot, rows2, new Map(), () => older)
+  await service2.snapshot()
+  rows2.shift()
+  older = { ...openPr, number: 2, state: 'MERGED' }
+  const found = await service2.snapshot()
+  assert.deepEqual(found.kind === 'project' && found.history.map((e) => e.prNumber).sort(), [2, 5])
+  await rm(homeRoot, { recursive: true })
+})
+
+test('a corrupt history.json is kept as history.json.bad, not overwritten', async () => {
+  const homeRoot = await mkdtemp(join(tmpdir(), 'history-'))
+  await mkdir(join(homeRoot, 'brain-1'), { recursive: true })
+  await writeFile(join(homeRoot, 'brain-1', 'history.json'), '{not json')
+  const rows = historyRows()
+  await historyService(homeRoot, rows, new Map([['gone', { ...openPr, number: 4, state: 'MERGED' }]])).snapshot()
+  assert.equal(await readFile(join(homeRoot, 'brain-1', 'history.json.bad'), 'utf8'), '{not json')
+  assert.equal(JSON.parse(await readFile(join(homeRoot, 'brain-1', 'history.json'), 'utf8')).history.length, 1)
+  await rm(homeRoot, { recursive: true })
 })
