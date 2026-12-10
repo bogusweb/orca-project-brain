@@ -573,6 +573,7 @@ function instructionsView(project: ProjectView, editor: NonNullable<typeof ui.ed
           : ''
       }
       <div class="col" id="ins-meta">${editorMeta(editor)}</div>
+      <!-- The newline after <textarea> is on purpose: the HTML parser drops exactly one there, so a draft that starts with a newline keeps it and no newline is added. -->
       <div class="col" id="ins-warn" role="status" data-key="${warningKey(editor)}">${editorWarnings(editor)}</div>
       <textarea class="editor" id="instructions-editor" data-model="ins" aria-label="INSTRUCTIONS.md" spellcheck="false" ${ui.busy ? 'readonly' : ''}>\n${esc(editor.draft)}</textarea>
     </div>`
