@@ -228,7 +228,7 @@ function importCard(project: ProjectView): string {
 
 function tabs(): string {
   const tab = (id: Tab, label: string) =>
-    `<button role="tab" data-act="tab" data-arg="${id}" aria-selected="${ui.tab === id}">${label}</button>`
+    `<button role="tab" id="tab-${id}" aria-controls="panel-${id}" tabindex="${ui.tab === id ? 0 : -1}" data-act="tab" data-arg="${id}" aria-selected="${ui.tab === id}">${label}</button>`
   return `<div class="tabs" role="tablist">${tab('threads', 'Threads')}${tab('context', 'Context')}${tab('memory', 'Memory')}</div>`
 }
 
@@ -550,7 +550,7 @@ function view(): string {
   const project = state.project
   const content = !project.enabled
     ? turnOn(project)
-    : `${tabs()}${ui.tab === 'threads' ? threadsTab(project) : ui.tab === 'context' ? contextTab(project) : memoryTab(project)}`
+    : `${tabs()}<div role="tabpanel" id="panel-${ui.tab}" aria-labelledby="tab-${ui.tab}">${ui.tab === 'threads' ? threadsTab(project) : ui.tab === 'context' ? contextTab(project) : memoryTab(project)}</div>`
   return `<div class="panel">${header(project)}${statusLine()}${importCard(project)}${content}${footer()}</div>`
 }
 
@@ -561,6 +561,9 @@ const root = document.getElementById('root')!
 function render(): void {
   const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
   const focusId = active && root.contains(active) ? active.id : ''
+  // Buttons have no id: remember which action they trigger and refocus that one.
+  const focusAct = active && root.contains(active) && !focusId ? active.dataset.act : undefined
+  const focusArg = active?.dataset.arg ?? ''
   const selection = focusId && 'selectionStart' in active! ? [active!.selectionStart, active!.selectionEnd] : null
   const scroll = document.scrollingElement?.scrollTop ?? 0
   root.innerHTML = view()
@@ -570,6 +573,11 @@ function render(): void {
       next.focus()
       if (selection && selection[0] !== null) next.setSelectionRange(selection[0], selection[1])
     }
+  }
+  else if (focusAct) {
+    Array.from(root.querySelectorAll<HTMLElement>('[data-act]'))
+      .find((element) => element.dataset.act === focusAct && (element.dataset.arg ?? '') === focusArg)
+      ?.focus()
   }
   if (document.scrollingElement) document.scrollingElement.scrollTop = scroll
 }
@@ -739,6 +747,22 @@ root.addEventListener('change', (event) => {
 
 root.addEventListener('keydown', (event) => {
   const target = event.target as HTMLElement
+  if (target.getAttribute('role') === 'tab') {
+    const order: Tab[] = ['threads', 'context', 'memory']
+    const at = order.indexOf(ui.tab)
+    const next =
+      event.key === 'ArrowRight' ? order[(at + 1) % order.length]
+      : event.key === 'ArrowLeft' ? order[(at + order.length - 1) % order.length]
+      : event.key === 'Home' ? order[0]
+      : event.key === 'End' ? order[order.length - 1]
+      : undefined
+    if (next) {
+      event.preventDefault()
+      actions.tab!(next, target)
+      document.getElementById(`tab-${next}`)?.focus()
+    }
+    return
+  }
   if (target.dataset.model === 'goal' && event.key === 'Enter') actions['save-goal']!('', target)
   if (target.dataset.model === 'task' && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) actions.coordinator!('', target)
   if (target.dataset.model === 'q' && event.key === 'Escape') {
