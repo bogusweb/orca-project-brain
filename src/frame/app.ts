@@ -7,6 +7,7 @@ import type { BotSetup, NoteSummary, PanelState, PendingImport, ProjectView } fr
 import type { AgentInfo, AgentState, GroupId, OverviewSnapshot, Thread } from '../overview.ts'
 import { asAgentList, filterThreads, summarizeProgress } from '../overview.ts'
 import { BUNDLE_PROMPT } from '../import-prompt.ts'
+import { instructionsText, stripComments } from '../prompt.ts'
 import { escapeHtml as esc, renderMarkdown, withoutTitleHeading } from './markdown.ts'
 import { icons } from './icons.ts'
 import { tabForKey } from './tab-keys.ts'
@@ -83,6 +84,22 @@ const ui = {
   agentsFailed: false,
   agent: '',
   note: null as Note | null,
+  /** INSTRUCTIONS.md as last read from disk; refreshed whenever the project reloads. */
+  instructions: null as { projectId: string; content: string; mtimeMs: number } | null,
+  /** The open view or editor of INSTRUCTIONS.md. The draft lives here, so a render never loses it. */
+  editor: null as {
+    mode: 'view' | 'edit'
+    /** The project the text belongs to: a save for another focused project is refused. */
+    projectId: string
+    draft: string
+    /** The text the draft started from; the draft is unsaved while it differs. */
+    orig: string
+    /** The file's mtime when the draft started; a different one on disk is a conflict. */
+    base: number
+    conflict: boolean
+    /** What to do once the person agrees to drop the draft; set while the confirm shows. */
+    pending: (() => void) | null
+  } | null,
   botSetup: null as BotSetup | null,
   chosenImport: null as string | null,
   copied: false,
@@ -151,8 +168,33 @@ async function loadProject(): Promise<void> {
   } catch (error) {
     ui.panel = { project: null, reason: `Projects could not load: ${(error as Error).message}` }
   }
+  if (ui.panel.project) await loadInstructions()
   render()
   ensureAgents()
+}
+
+// ponytail: one slot, so a dirty draft survives a trip to one other workspace; a second draft replaces it.
+let draftStash: { projectId: string; editor: NonNullable<typeof ui.editor> } | null = null
+
+// A newer read supersedes an older one still in flight (the focused project may have changed between them).
+let instructionsTicket = 0
+async function loadInstructions(): Promise<void> {
+  const ticket = ++instructionsTicket
+  try {
+    const read = (await request('instructions.read', {})) as { projectId: string; content: string; mtimeMs: number }
+    if (ticket !== instructionsTicket) return
+    ui.instructions = read
+    // Back in the project whose dirty draft a workspace change set aside: pick it up again.
+    if (!ui.editor && draftStash && draftStash.projectId === read.projectId) {
+      ui.editor = draftStash.editor
+      draftStash = null
+    }
+    // A draft is never touched by a change on disk; the person is told instead.
+    // While a save is in flight the change is our own write; the save itself reports a real conflict.
+    if (ui.editor?.mode === 'edit' && !ui.busy && ui.editor.projectId === read.projectId && read.mtimeMs !== ui.editor.base) ui.editor.conflict = true
+  } catch {
+    // Keep the last text; the Setup counter still comes from project.state.
+  }
 }
 
 let overviewTicket = 0
@@ -193,7 +235,7 @@ async function run(action: () => Promise<{ message: string }>): Promise<void> {
   render()
   try {
     const { message } = await action()
-    ui.status = { tone: 'success', text: message }
+    ui.status = message ? { tone: 'success', text: message } : null
   } catch (error) {
     ui.status = { tone: 'danger', text: (error as Error).message }
   } finally {
@@ -492,13 +534,103 @@ function section(title: string, color: string, meta: string, body: string): stri
     <div class="body">${body}</div></div>`
 }
 
+const percent = (length: number): number => Math.round((length / INSTRUCTIONS_LIMIT) * 100)
+const counter = (length: number): string => `${length.toLocaleString('en')} / 16,000 · ${percent(length)}%`
+const usageBar = (length: number): string => {
+  const tone = percent(length) > 90 ? 'var(--waiting)' : 'var(--working)'
+  return `<div class="bar thin"><span style="width:${Math.min(100, percent(length))}%;background:${tone}"></span><span class="rest"></span></div>`
+}
+
+/** The empty file (or only the template's hint comment): the same card in Setup and in View. */
+const noInstructions = (off: boolean): string =>
+  `<div class="card dashed"><span class="title" style="font-weight:500">No instructions yet</span>
+    <span class="text">Rules every agent in this project follows: language, branches, who merges.</span>
+    <div><button class="btn" data-act="edit-instructions" ${ui.busy || off ? 'disabled' : ''}>Write instructions</button></div></div>`
+
+function instructionsBody(project: ProjectView): string {
+  const off = !project.enabled
+  const file = ui.instructions?.projectId === project.projectId ? ui.instructions : null
+  const text = file ? stripComments(file.content) : ''
+  const empty = file ? !instructionsText(file.content) : false
+  return `${usageBar(project.instructionsLength)}
+    ${!file ? '' : empty ? noInstructions(off) : `<div class="md peek" inert aria-hidden="true">${renderMarkdown(text)}</div>`}
+    <div class="row between"><div class="row">${
+      file && !empty
+        ? `<button class="btn" data-act="view-instructions">View</button>
+           <button class="btn quiet" data-act="edit-instructions" ${ui.busy || off ? 'disabled' : ''}>Edit</button>`
+        : ''
+    }</div>
+      <button class="link-btn" data-act="open-instructions" title="${attr(project.instructionsPath)}" ${ui.busy || off ? 'disabled' : ''}>Open in editor ${icons.external()}</button></div>
+    <span class="note-text">Every agent gets INSTRUCTIONS.md with its first prompt.</span>`
+}
+
+/** What agents get is the file without hint comments and heading, so that is what the limit cuts. */
+const truncated = (editor: NonNullable<typeof ui.editor>): boolean => instructionsText(editor.draft).length > INSTRUCTIONS_LIMIT
+
+/** Counter, bar and Unsaved: redrawn in place on every keystroke. */
+function editorMeta(editor: NonNullable<typeof ui.editor>): string {
+  const length = editor.draft.length
+  const over = truncated(editor)
+  return `${usageBar(length)}
+    <div class="row between"><span class="mono unsaved">${editor.draft !== editor.orig ? 'Unsaved' : ''}</span>
+      <span class="mono ${over ? '' : 'muted'}" ${over ? 'style="color:var(--waiting-text)"' : ''}>${counter(length)}</span></div>`
+}
+
+/** Which warnings show; the live region is rewritten only when this changes. */
+const warningKey = (editor: NonNullable<typeof ui.editor>): string =>
+  `${truncated(editor) ? 'over' : ''}${editor.conflict ? 'conflict' : ''}`
+
+function editorWarnings(editor: NonNullable<typeof ui.editor>): string {
+  return `${
+    truncated(editor)
+      ? '<div class="status warn"><span>Agents get the first 16,000 characters with the prompt and a pointer to the rest.</span></div>'
+      : ''
+  }${
+    editor.conflict
+      ? '<div class="status warn"><span>INSTRUCTIONS.md changed on disk while you edited. <button class="link-btn" data-act="reload-instructions">Reload from disk</button> or Save to overwrite.</span></div>'
+      : ''
+  }`
+}
+
+const instructionsSaveDisabled = (editor: NonNullable<typeof ui.editor>, off: boolean): boolean =>
+  ui.busy || off || (editor.draft === editor.orig && !editor.conflict)
+
+function instructionsView(project: ProjectView, editor: NonNullable<typeof ui.editor>): string {
+  const off = !project.enabled
+  if (editor.mode === 'edit') {
+    return `<div class="col">
+      <div class="row">${square('var(--working)')}<span class="grow trunc" style="font-weight:600;color:var(--strong)">Edit instructions</span>
+        <button class="btn quiet" data-act="cancel-edit">Cancel</button>
+        <button class="btn" id="ins-save" data-act="save-instructions" ${instructionsSaveDisabled(editor, off) ? 'disabled' : ''}>Save <span class="kbd">⌘S</span></button></div>
+      ${
+        editor.pending
+          ? `<div class="row" style="padding-left:22px"><span class="mono muted" role="status">Drop unsaved changes?</span><button class="btn danger" data-act="drop-draft">Drop</button><button class="btn quiet" data-act="keep-editing">Keep editing</button></div>`
+          : ''
+      }
+      <div class="col" id="ins-meta">${editorMeta(editor)}</div>
+      <!-- The newline after <textarea> is on purpose: the HTML parser drops exactly one there, so a draft that starts with a newline keeps it and no newline is added. -->
+      <div class="col" id="ins-warn" role="status" data-key="${warningKey(editor)}">${editorWarnings(editor)}</div>
+      <textarea class="editor" id="instructions-editor" data-model="ins" aria-label="INSTRUCTIONS.md" spellcheck="false" ${ui.busy ? 'readonly' : ''}>\n${esc(editor.draft)}</textarea>
+    </div>`
+  }
+  const file = ui.instructions
+  const text = stripComments(file?.content ?? '')
+  const empty = !instructionsText(file?.content ?? '')
+  return `<div class="col">
+    <div class="row"><button class="icon-btn" data-act="close-instructions" aria-label="Back to Setup">${icons.back()}</button>${square('var(--working)')}
+      <span class="grow trunc" style="font-weight:600;color:var(--strong)">Instructions</span>
+      <button class="btn quiet" data-act="edit-instructions" ${ui.busy || off ? 'disabled' : ''}>Edit</button></div>
+    <span class="mono muted" style="padding-left:22px">${counter(file?.content.length ?? 0)}${file && file.mtimeMs ? ` · updated ${ago(file.mtimeMs)}` : ''}</span>
+    ${empty ? noInstructions(off) : `<div class="sec"><div class="md">${renderMarkdown(text)}</div></div>`}
+  </div>`
+}
+
 function setupTab(project: ProjectView): string {
+  if (ui.editor) return instructionsView(project, ui.editor)
   const draft = ui.goalDraft ?? project.goal
   const dirty = ui.goalDraft !== null && ui.goalDraft !== project.goal
-  const used = Math.min(100, Math.round((project.instructionsLength / INSTRUCTIONS_LIMIT) * 100))
-  const tone = used > 90 ? 'var(--waiting)' : 'var(--working)'
-  const help = ui.importHelp
   const off = !project.enabled
+  const help = ui.importHelp
   return `<div>
     ${section(
       'Goal',
@@ -510,12 +642,9 @@ function setupTab(project: ProjectView): string {
     )}
     ${section(
       'Instructions',
-      tone,
-      `${project.instructionsLength.toLocaleString('en')} / 16,000 · ${used}%`,
-      `<div class="bar thin"><span style="width:${used}%;background:${tone}"></span><span class="rest"></span></div>
-       <div class="row between"><span class="mono dim trunc" title="${attr(project.instructionsPath)}">${esc(shortPath(project.instructionsPath))}</span>
-         <button class="btn quiet" data-act="open-instructions" ${ui.busy || off ? 'disabled' : ''}>${icons.external()}Open</button></div>
-       <span class="note-text">Every agent gets INSTRUCTIONS.md with its first prompt.</span>`
+      percent(project.instructionsLength) > 90 ? 'var(--waiting)' : 'var(--working)',
+      counter(project.instructionsLength),
+      instructionsBody(project)
     )}
     ${section(
       'Add to agents',
@@ -639,12 +768,49 @@ function render(): void {
   const focusArg = active?.dataset.arg ?? ''
   const selection = focusId && 'selectionStart' in active! ? [active!.selectionStart, active!.selectionEnd] : null
   const scroll = document.scrollingElement?.scrollTop ?? 0
-  root.innerHTML = view()
+  const innerScroll = focusId && active!.tagName === 'TEXTAREA' ? active!.scrollTop : 0
+  // The editor's textarea node stays: replacing it would cost undo history and a running IME composition.
+  const editing = ui.editor?.mode === 'edit' ? (document.getElementById('instructions-editor') as HTMLTextAreaElement | null) : null
+  const html = view()
+  const next = document.createElement('div')
+  next.innerHTML = html
+  const fresh = next.querySelector('#instructions-editor')
+  let redrawn = false
+  if (editing && fresh && root.contains(editing)) {
+    // From the textarea up to the root: keep the live node, replace everything around it with the fresh nodes.
+    let live: Element = editing
+    let target: Element = fresh
+    while (live !== root) {
+      const liveParent = live.parentElement!
+      const targetParent = target.parentElement!
+      const before = Array.from(targetParent.children).slice(0, Array.from(targetParent.children).indexOf(target))
+      const after = Array.from(targetParent.children).slice(before.length + 1)
+      Array.from(liveParent.children).forEach((child) => child !== live && child.remove())
+      live.before(...before)
+      live.after(...after)
+      if (liveParent !== root) {
+        Array.from(liveParent.attributes).forEach((attribute) => liveParent.removeAttribute(attribute.name))
+        Array.from(targetParent.attributes).forEach((attribute) => liveParent.setAttribute(attribute.name, attribute.value))
+      }
+      live = liveParent
+      target = targetParent
+    }
+    // The kept node does not take the fresh one's attributes: no typing while a save runs, it would be lost.
+    editing.readOnly = ui.busy
+    // Reload from disk then Drop sets a different draft: the text follows it (and the caret cannot be kept).
+    if (editing.value !== ui.editor!.draft) {
+      editing.value = ui.editor!.draft
+      redrawn = true
+    }
+  } else {
+    root.innerHTML = html
+  }
   if (focusId) {
     const next = document.getElementById(focusId) as HTMLInputElement | HTMLTextAreaElement | null
     if (next) {
       next.focus()
-      if (selection && selection[0] !== null) next.setSelectionRange(selection[0], selection[1])
+      if (selection && selection[0] !== null && !redrawn) next.setSelectionRange(selection[0], selection[1])
+      next.scrollTop = innerScroll
     }
   } else {
     // A button that is disabled while busy cannot take focus: remember it and retry on a later render.
@@ -668,12 +834,26 @@ function render(): void {
 
 // ---------- actions ----------
 
-const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
-  tab: (arg) => {
-    ui.tab = arg as Tab
-    keep('tab', ui.tab)
+/** Runs `next` now, or after the person agrees to drop an unsaved draft of INSTRUCTIONS.md. */
+function guarded(next: () => void): void {
+  const editor = ui.editor
+  if (editor?.mode === 'edit' && editor.draft !== editor.orig) {
+    editor.pending = next
+    focusAfter = '[data-act="keep-editing"]'
     render()
-  },
+  } else {
+    next()
+  }
+}
+
+const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
+  tab: (arg) =>
+    guarded(() => {
+      ui.editor = null
+      ui.tab = arg as Tab
+      keep('tab', ui.tab)
+      render()
+    }),
   'dismiss-status': () => {
     ui.status = null
     render()
@@ -748,6 +928,62 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
     })
   },
   'open-instructions': () => void run(() => request('instructions.open', {})),
+  'view-instructions': () => {
+    const text = ui.instructions?.content ?? ''
+    ui.editor = { mode: 'view', projectId: ui.instructions?.projectId ?? '', draft: text, orig: text, base: ui.instructions?.mtimeMs ?? 0, conflict: false, pending: null }
+    focusAfter = '[data-act="close-instructions"]'
+    render()
+  },
+  'close-instructions': () => {
+    ui.editor = null
+    focusAfter = '[data-act="view-instructions"]'
+    render()
+  },
+  'edit-instructions': () => {
+    const text = ui.instructions?.content ?? ''
+    ui.editor = { mode: 'edit', projectId: ui.instructions?.projectId ?? '', draft: text, orig: text, base: ui.instructions?.mtimeMs ?? 0, conflict: false, pending: null }
+    focusAfter = '#instructions-editor'
+    render()
+  },
+  // Cancel, Esc, a tab switch and Reload all leave through guarded(): a draft is never dropped silently.
+  'cancel-edit': () =>
+    guarded(() => {
+      ui.editor = null
+      focusAfter = '[data-act="edit-instructions"]'
+      render()
+    }),
+  'reload-instructions': () =>
+    guarded(() => {
+      const file = ui.instructions
+      if (!file || !ui.editor) return
+      ui.editor = { ...ui.editor, draft: file.content, orig: file.content, base: file.mtimeMs, conflict: false, pending: null }
+      focusAfter = '#instructions-editor'
+      render()
+    }),
+  'drop-draft': () => {
+    const next = ui.editor?.pending
+    if (ui.editor) ui.editor.pending = null
+    next?.()
+  },
+  'keep-editing': () => {
+    if (ui.editor) ui.editor.pending = null
+    focusAfter = '#instructions-editor'
+    render()
+  },
+  'save-instructions': () => {
+    const editor = ui.editor
+    if (editor?.mode !== 'edit' || instructionsSaveDisabled(editor, !ui.panel?.project?.enabled)) return
+    void run(async () => {
+      const result = await request('instructions.save', { projectId: editor.projectId, content: editor.draft, baseMtimeMs: editor.base, force: editor.conflict })
+      if (!result.saved) {
+        // Changed on disk: the draft stays, the warning offers Reload or Save to overwrite.
+        editor.conflict = true
+        return { message: '' }
+      }
+      ui.editor = null
+      return result
+    })
+  },
   'import-help': () => {
     ui.importHelp = !ui.importHelp
     render()
@@ -838,6 +1074,21 @@ root.addEventListener('input', (event) => {
     case 'goal':
       ui.goalDraft = target.value
       break
+    case 'ins': {
+      // Redrawn in place: a full render would cost the caret and the scroll position.
+      const editor = ui.editor!
+      editor.draft = target.value
+      const meta = document.getElementById('ins-meta')
+      if (meta) meta.innerHTML = editorMeta(editor)
+      const warn = document.getElementById('ins-warn')
+      if (warn && warn.dataset.key !== warningKey(editor)) {
+        warn.dataset.key = warningKey(editor)
+        warn.innerHTML = editorWarnings(editor)
+      }
+      const save = document.getElementById('ins-save') as HTMLButtonElement | null
+      if (save) save.disabled = instructionsSaveDisabled(editor, !ui.panel?.project?.enabled)
+      return
+    }
     case 'task':
       ui.task = target.value
       return // The textarea keeps its own text; nothing else depends on it.
@@ -852,8 +1103,19 @@ root.addEventListener('change', (event) => {
   if (target.dataset.model === 'agent') ui.agent = target.value
 })
 
-// Escape steps back one level: cancel a pending delete, leave the note, then clear the notes filter.
+// Escape steps back one level: cancel a pending delete or drop, leave the note or instructions, then clear the notes filter.
 document.addEventListener('keydown', (event) => {
+  const editor = ui.tab === 'setup' ? ui.editor : null
+  if (editor?.mode === 'edit' && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    actions['save-instructions']!('', document.body)
+    return
+  }
+  if (event.key === 'Escape' && editor) {
+    if (editor.pending) actions['keep-editing']!('', document.body)
+    else actions[editor.mode === 'edit' ? 'cancel-edit' : 'close-instructions']!('', document.body)
+    return
+  }
   if (event.key !== 'Escape' || ui.tab !== 'memory') return
   if (ui.note) {
     if (ui.confirmDelete) actions['cancel-delete']!('', document.body)
@@ -903,8 +1165,23 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') refreshOnReturn()
 })
 // Fires once on subscribe with the current workspace, then on every focus change.
-orca.on('workspace.changed', () => {
+let lastWorkspaceId: string | null | undefined
+orca.on('workspace.changed', (event) => {
+  // Also fires when a terminal opens, closes or is renamed: then only refresh, keep drafts and views.
+  const workspaceId = event?.context?.workspaceId ?? null
+  if (workspaceId === lastWorkspaceId) {
+    void loadProject()
+    void loadOverview()
+    return
+  }
+  lastWorkspaceId = workspaceId
+  const projectId = ui.panel?.project?.projectId
+  if (projectId && ui.editor?.mode === 'edit' && ui.editor.draft !== ui.editor.orig) {
+    draftStash = { projectId, editor: { ...ui.editor, pending: null } }
+  }
   ui.note = null
+  ui.editor = null
+  ui.instructions = null
   ui.confirmDelete = false
   ui.botSetup = null
   ui.goalDraft = null

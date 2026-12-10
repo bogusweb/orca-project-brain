@@ -56,6 +56,12 @@ declare module 'orca' {
       input: Record<string, never>
       output: { agents: { id: string; name: string; default: boolean }[]; selected: string }
     }
+    'instructions.read': { input: Record<string, never>; output: { projectId: string; content: string; mtimeMs: number } }
+    /** A save against a file newer than `baseMtimeMs` is a conflict unless `force` is set. */
+    'instructions.save': {
+      input: { projectId: string; content: string; baseMtimeMs: number; force?: boolean }
+      output: { saved: true; mtimeMs: number; message: string } | { saved: false; conflict: true; mtimeMs: number }
+    }
     'bot.prepare': { input: Record<string, never>; output: BotSetup }
     'bot.open': { input: { workspaceId: string }; output: { message: string } }
     'project.import': { input: { id: string }; output: { message: string } }

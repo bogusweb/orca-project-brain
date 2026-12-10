@@ -5,6 +5,8 @@ import {
   INSTRUCTIONS_MAX_LENGTH,
   buildProjectBlock,
   prependBlock,
+  instructionsText,
+  stripComments,
   truncate
 } from '../src/prompt.ts'
 
@@ -57,4 +59,15 @@ test('a prompt gets the block once', () => {
   assert.ok(once.endsWith('do the thing'))
   assert.equal(prependBlock(once, `${BLOCK_OPEN}\nctx`), once)
   assert.equal(prependBlock('plain', null), 'plain')
+})
+
+test('stripComments drops the template hint, so a file of only that is empty', () => {
+  assert.equal(stripComments('# Rules\n\n<!-- hint\nover lines -->\n'), '# Rules')
+  assert.equal(stripComments('<!-- only a hint -->\n'), '')
+})
+
+test('the fresh instructions template counts as empty', () => {
+  const template = '# Project instructions\n\n<!-- Every agent Orca starts in this project reads this file first. -->\n'
+  assert.equal(instructionsText(template), '')
+  assert.equal(instructionsText(`${template}\nBe brief.`), 'Be brief.')
 })

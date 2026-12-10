@@ -26,7 +26,11 @@ export const truncate = (text: string, max: number, rest: string): string => {
 }
 
 /** Drops the HTML comments the instructions template uses for hints to the person. */
-const stripComments = (text: string): string => text.replace(/<!--[\s\S]*?-->/g, '').trim()
+export const stripComments = (text: string): string => text.replace(/<!--[\s\S]*?-->/g, '').trim()
+
+/** What agents get of the file: hint comments and the file's own top heading (the block has its own) removed. */
+export const instructionsText = (raw: string | null): string =>
+  stripComments(raw ?? '').replace(/^#\s+Project instructions\s*\n*/i, '').trim()
 
 /** Returns the block, or null when there is nothing worth sending. */
 export const buildProjectBlock = (input: BlockInput): string | null => {
@@ -34,10 +38,7 @@ export const buildProjectBlock = (input: BlockInput): string | null => {
 
   if (input.goal) sections.push(`Project goal: ${input.goal}`)
 
-  // The file's own top heading would repeat the section's.
-  const instructions = input.inject.instructions
-    ? stripComments(input.instructions ?? '').replace(/^#\s+Project instructions\s*\n*/i, '').trim()
-    : ''
+  const instructions = input.inject.instructions ? instructionsText(input.instructions) : ''
   if (instructions) {
     sections.push(
       `## Project instructions\n\n${truncate(
