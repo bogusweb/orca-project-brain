@@ -5,7 +5,7 @@
 // in ../protocol.ts and ../overview-protocol.ts.
 import type { BotSetup, NoteSummary, PanelState, PendingImport, ProjectView } from '../protocol.ts'
 import type { AgentInfo, AgentState, GroupId, OverviewSnapshot, Thread } from '../overview.ts'
-import { filterThreads, summarizeProgress } from '../overview.ts'
+import { asAgentList, filterThreads, summarizeProgress } from '../overview.ts'
 import { BUNDLE_PROMPT } from '../import-prompt.ts'
 import { escapeHtml as esc, renderMarkdown } from './markdown.ts'
 import { icons } from './icons.ts'
@@ -71,8 +71,8 @@ const ui = {
   goalDraft: null as string | null,
   task: '',
   /** The agents Orca can start, for the coordinator; null until first loaded. */
-  agentsFailed: false,
   agents: null as { id: string; name: string; default: boolean }[] | null,
+  agentsFailed: false,
   agent: '',
   note: null as Note | null,
   botSetup: null as BotSetup | null,
@@ -108,26 +108,33 @@ const attr = (value: string): string => esc(value)
 
 const request = orca.plugin.request.bind(orca.plugin) as (name: string, input?: unknown) => Promise<any>
 
+// A workspace change bumps the ticket, so an answer for the old workspace is dropped.
+let agentsTicket = 0
 let agentsLoading = false
 async function loadAgents(): Promise<void> {
-  if (agentsLoading) return
+  const ticket = ++agentsTicket
   agentsLoading = true
+  ui.agentsFailed = false
   try {
-    const answer = (await request('coordinator.agents', {})) as { agents: { id: string; name: string; default: boolean }[]; selected: string }
-    ui.agents = answer?.agents ?? []
+    const answer = await request('coordinator.agents', {})
+    if (ticket !== agentsTicket) return
+    ui.agents = asAgentList(answer?.agents)
     if (!ui.agent && typeof answer?.selected === 'string') ui.agent = answer.selected
   } catch {
-    ui.agents = []
+    if (ticket !== agentsTicket) return
+    // Leave the list null so opening the row again retries.
     ui.agentsFailed = true
   } finally {
-    agentsLoading = false
-    render()
+    if (ticket === agentsTicket) {
+      agentsLoading = false
+      render()
+    }
   }
 }
 
 /** Agents load once per workspace, when the coordinator row is open; never from render. */
 const ensureAgents = (): void => {
-  if (ui.extra === 'coordinator' && !ui.agents) void loadAgents()
+  if (ui.extra === 'coordinator' && !ui.agents && !agentsLoading) void loadAgents()
 }
 
 async function loadProject(): Promise<void> {
@@ -417,7 +424,7 @@ function agentPicker(project: ProjectView): string {
   return `<label class="row" style="gap:6px"><span class="cap">Agent</span>
     <select data-model="agent" aria-label="Coordinator agent">${agents
       .map((agent) => `<option value="${attr(agent.id)}" ${agent.id === selected ? 'selected' : ''}>${esc(agent.name)}${agent.default ? ' (default)' : ''}</option>`)
-      .join('')}</select></label>${note ? `<span class="mono muted">${esc(note)}, using ${esc(project.coordinatorAgent)}</span>` : ''}`
+      .join('')}</select></label>${note ? `<span class="mono muted" role="status">${esc(note)}, using ${esc(project.coordinatorAgent)}</span>` : ''}`
 }
 
 function coordinatorBody(project: ProjectView): string {
@@ -770,6 +777,8 @@ orca.on('workspace.changed', () => {
   ui.goalDraft = null
   ui.agents = null
   ui.agentsFailed = false
+  agentsTicket++
+  agentsLoading = false
   ui.agent = ''
   ui.status = null
   ui.expanded = null
