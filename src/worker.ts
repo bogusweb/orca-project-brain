@@ -728,7 +728,7 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     message: await dismissImport(String(id ?? ''))
   })) as never)
 
-  const overview = registerOverview(orca, { projectForWorkspace, lookUpProject })
+  const overview = registerOverview(orca, { projectForWorkspace, lookUpProject }, { homeRoot })
   orca.hooks.on('agent.prompt.before' as never, onPrompt as never)
   orca.hooks.on('agent.launch.before' as never, onLaunch as never)
   orca.events.on('workspace.created' as never, (() => {

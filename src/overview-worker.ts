@@ -2,10 +2,15 @@
 // grouped by state, and posts a new snapshot whenever an agent changes state, so a workspace moves
 // between groups without the panel asking again.
 
+import { mkdir } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createPullRequestSource, type BranchPullRequests, type PullRequestSource } from './github.ts'
 import {
+  classify,
   groupThreads,
+  recordHistory,
+  type HistoryEntry,
   repoFromUrl,
   type AgentInfo,
   type AgentState,
@@ -13,6 +18,7 @@ import {
   type ThreadInput,
   type WorkspaceStatusState
 } from './overview.ts'
+import { projectPaths, readTextOrNull, writeTextAtomic } from './home.ts'
 import { isBotHome, isLocalWorkspace } from './registry.ts'
 import type { ProjectState } from './worker.ts'
 
@@ -60,6 +66,8 @@ export type OverviewDeps = {
 }
 
 export type OverviewOptions = {
+  /** Where project homes live; finished threads are kept in `history.json` there. Without it, not kept. */
+  homeRoot?: string
   pullRequests?: PullRequestSource
   now?: () => number
 }
@@ -78,6 +86,7 @@ type Shown = {
   projectRoot: string
   rows: WorkspaceRow[]
   prs: BranchPullRequests
+  history: HistoryEntry[]
 }
 
 const firstRepo = (byBranch: BranchPullRequestMap | undefined): string | null => {
@@ -163,10 +172,12 @@ export const registerOverview = (
       agents: [...(agents.get(row.id)?.values() ?? [])],
       pr: (row.branch && byBranch?.get(row.branch)) || null
     }))
+    const listed = new Set(view.rows.map((row) => row.id))
     return {
       kind: 'project',
       projectName: view.projectName,
       groups: groupThreads(inputs),
+      history: view.history.filter((entry) => !listed.has(entry.workspaceId)),
       repo: firstRepo(byBranch),
       prStatus:
         view.prs.kind === 'ok' ? { kind: 'ok' } : { kind: 'unavailable', reason: view.prs.reason },
@@ -200,6 +211,52 @@ export const registerOverview = (
     return local.filter((row) => row.id === workspaceId)
   }
 
+  const historyFile = (project: ProjectState): string | null =>
+    options.homeRoot ? join(projectPaths(options.homeRoot, project.projectId).dir, 'history.json') : null
+
+  const readHistory = async (project: ProjectState): Promise<HistoryEntry[]> => {
+    const file = historyFile(project)
+    if (!file) return []
+    try {
+      const parsed: unknown = JSON.parse((await readTextOrNull(file)) ?? '[]')
+      return Array.isArray(parsed) ? (parsed as HistoryEntry[]) : []
+    } catch {
+      return []
+    }
+  }
+
+  /** Keeps resolved threads, and removed ones whose pull request has merged or closed since. */
+  const keepFinished = async (
+    project: ProjectState,
+    rows: readonly WorkspaceRow[],
+    prs: BranchPullRequests,
+    before: Shown | undefined
+  ): Promise<HistoryEntry[]> => {
+    const history = before?.projectRoot === project.projectRoot ? before.history : await readHistory(project)
+    const byBranch = prs.kind === 'ok' ? prs.byBranch : undefined
+    const listed = new Set(rows.map((row) => row.id))
+    const seen = [...rows, ...(before?.projectRoot === project.projectRoot ? before.rows.filter((row) => !listed.has(row.id)) : [])]
+    const resolved = seen
+      .map((row) => ({
+        workspaceId: row.id,
+        name: row.name,
+        branch: row.branch,
+        agents: [],
+        pr: (row.branch && byBranch?.get(row.branch)) || null
+      }))
+      .filter((input) => classify(input) === 'resolved')
+    const next = recordHistory(history, resolved, now())
+    const file = historyFile(project)
+    if (!next || !file) return history
+    try {
+      await mkdir(dirname(file), { recursive: true })
+      await writeTextAtomic(file, `${JSON.stringify(next, null, 2)}\n`)
+    } catch (error) {
+      orca.log(`saving the thread history failed: ${errorMessage(error)}`)
+    }
+    return next
+  }
+
   const snapshot = async ({ fresh = false } = {}): Promise<OverviewSnapshot> => {
     const context = await call<{ workspaceId?: string } | null>('workspace.readContext')
     if (!context?.workspaceId) {
@@ -229,7 +286,8 @@ export const registerOverview = (
       pullRequests.forProject(project.projectRoot, { fresh }),
       loadAgents(rows)
     ])
-    shown = { projectName: project.name, projectRoot: project.projectRoot, rows, prs }
+    const history = await keepFinished(project, rows, prs, shown)
+    shown = { projectName: project.name, projectRoot: project.projectRoot, rows, prs, history }
     return compose(shown)
   }
 

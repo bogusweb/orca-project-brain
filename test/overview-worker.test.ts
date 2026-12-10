@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { PullRequestSource } from '../src/github.ts'
-import type { PullRequestInfo } from '../src/overview.ts'
+import { summarizeProgress, type PullRequestInfo } from '../src/overview.ts'
 import { registerOverview } from '../src/overview-worker.ts'
 import type { ProjectState } from '../src/worker.ts'
 
@@ -192,4 +195,36 @@ test('a new workspace is listed on resync', async () => {
   service.resync()
   await new Promise((resolve) => setTimeout(resolve, 700))
   assert.equal(posts.length, 1)
+})
+
+test('keeps finished threads after their workspace is removed', async () => {
+  const homeRoot = await mkdtemp(join(tmpdir(), 'history-'))
+  const merged = { ...openPr, number: 7, state: 'MERGED' as const, updatedAt: '2026-12-01T00:00:00Z' }
+  const rows: any[] = [
+    { id: 'ws-done', name: 'done', projectId: 'p', path: '/repo-done', branch: 'done', hostId: 'local' },
+    { id: 'ws-open', name: 'open', projectId: 'p', path: '/repo-open', branch: 'open', hostId: 'local' }
+  ]
+  const make = () =>
+    registerOverview(
+      {
+        host: { call: async (method: string) => (method === 'workspace.readContext' ? { workspaceId: 'ws-open' } : method === 'workspace.list' ? { workspaces: rows } : { agents: [] }) },
+        events: { on: () => undefined },
+        panels: { handle: () => undefined, post: () => undefined },
+        log: () => undefined
+      } as any,
+      { projectForWorkspace: () => project(), lookUpProject: async () => project() },
+      {
+        homeRoot,
+        pullRequests: { forProject: async () => ({ kind: 'ok', byBranch: new Map([['done', merged], ['open', openPr]]) }), invalidate: () => undefined }
+      }
+    )
+  const first = await make().snapshot()
+  assert.equal(first.kind === 'project' && first.history.length, 0, 'still listed, so not history')
+  rows.shift()
+  const second = await make().snapshot() // a fresh service: history comes from the disk
+  assert.equal(second.kind, 'project')
+  if (second.kind !== 'project') return
+  assert.deepEqual(second.history.map((entry) => [entry.name, entry.prNumber, entry.prState]), [['done', 7, 'MERGED']])
+  assert.equal(summarizeProgress(second.groups, second.history.length).resolved, 1)
+  await rm(homeRoot, { recursive: true })
 })

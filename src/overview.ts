@@ -69,11 +69,55 @@ export type OverviewSnapshot =
       kind: 'project'
       projectName: string
       groups: { id: GroupId; label: string; threads: Thread[] }[]
+      /** Finished threads whose workspace is gone, newest first. */
+      history: HistoryEntry[]
       /** `owner/name` from the project's pull requests, when GitHub answered with any. */
       repo: string | null
       prStatus: PrStatus
       updatedAt: number
     }
+
+/** A finished thread kept after its workspace was removed. */
+export type HistoryEntry = {
+  workspaceId: string
+  name: string
+  branch: string | null
+  prNumber: number
+  prUrl: string
+  prState: Exclude<PullRequestState, 'OPEN'>
+  /** When the pull request last changed, else when the plugin first saw it resolved; ms since the epoch. */
+  closedAt: number
+}
+
+/** Older entries are dropped past this many. */
+export const HISTORY_LIMIT = 200
+
+/** `history` plus the resolved `threads` it lacks, newest first and capped; null when nothing was added. */
+export const recordHistory = (
+  history: readonly HistoryEntry[],
+  threads: readonly ThreadInput[],
+  at: number
+): HistoryEntry[] | null => {
+  const key = (workspaceId: string, prNumber: number): string => `${workspaceId}#${prNumber}`
+  const known = new Set(history.map((entry) => key(entry.workspaceId, entry.prNumber)))
+  const added: HistoryEntry[] = []
+  for (const thread of threads) {
+    const pr = thread.pr
+    if (!pr || pr.state === 'OPEN' || known.has(key(thread.workspaceId, pr.number))) continue
+    known.add(key(thread.workspaceId, pr.number))
+    added.push({
+      workspaceId: thread.workspaceId,
+      name: thread.name,
+      branch: thread.branch,
+      prNumber: pr.number,
+      prUrl: pr.url,
+      prState: pr.state,
+      closedAt: Date.parse(pr.updatedAt) || at
+    })
+  }
+  if (added.length === 0) return null
+  return [...added, ...history].sort((a, b) => b.closedAt - a.closedAt).slice(0, HISTORY_LIMIT)
+}
 
 const needsPerson = (state: AgentState): boolean => state === 'blocked' || state === 'waiting'
 
@@ -213,12 +257,18 @@ export type ProgressSummary = {
 
 /** The strip above the groups: how far the project is, and what its agents are doing now. */
 export const summarizeProgress = (
-  groups: readonly { id: GroupId; label: string; threads: readonly Thread[] }[]
+  groups: readonly { id: GroupId; label: string; threads: readonly Thread[] }[],
+  /** Finished threads whose workspace is gone; they count as resolved. */
+  history = 0
 ): ProgressSummary => {
-  const total = groups.reduce((sum, group) => sum + group.threads.length, 0)
-  const resolved = groups.find((group) => group.id === 'resolved')?.threads.length ?? 0
-  const filled = groups.filter((group) => group.threads.length > 0)
-  const shares = filled.map((group) => Math.floor((group.threads.length / Math.max(total, 1)) * 100))
+  const sized = groups.map((group) => ({
+    ...group,
+    size: group.threads.length + (group.id === 'resolved' ? history : 0)
+  }))
+  const total = sized.reduce((sum, group) => sum + group.size, 0)
+  const resolved = sized.find((group) => group.id === 'resolved')?.size ?? 0
+  const filled = sized.filter((group) => group.size > 0)
+  const shares = filled.map((group) => Math.floor((group.size / Math.max(total, 1)) * 100))
   // Hand the rounding leftover to the largest group, so the bar always fills its width.
   const leftover = 100 - shares.reduce((sum, share) => sum + share, 0)
   if (filled.length > 0) {
@@ -233,7 +283,7 @@ export const summarizeProgress = (
     segments: filled.map((group, index) => ({
       id: group.id,
       label: group.label,
-      count: group.threads.length,
+      count: group.size,
       share: shares[index]!
     })),
     workingAgents: agents.filter((agent) => agent.state === 'working').length,

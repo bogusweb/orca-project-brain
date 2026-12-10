@@ -103,6 +103,11 @@ const requests = {
     kind: 'project' as const,
     projectName: 'storefront',
     groups: groupThreads(threads),
+    history: [
+      { workspaceId: 'old-1', name: 'Upgrade to React 19', branch: 'chore/react-19', prNumber: 120, prUrl: `${REPO}120`, prState: 'MERGED' as const, closedAt: now - 3 * 24 * 60 * min },
+      { workspaceId: 'old-2', name: 'Cart totals rounding', branch: 'fix/cart-rounding', prNumber: 118, prUrl: `${REPO}118`, prState: 'MERGED' as const, closedAt: now - 5 * 24 * 60 * min },
+      { workspaceId: 'old-3', name: 'Drop the legacy checkout', branch: 'chore/legacy-checkout', prNumber: 115, prUrl: `${REPO}115`, prState: 'CLOSED' as const, closedAt: now - 8 * 24 * 60 * min }
+    ],
     repo: 'acme/storefront',
     prStatus: { kind: 'ok' as const },
     updatedAt: now - min
@@ -145,6 +150,7 @@ const single = {
     kind: 'project' as const,
     projectName: 'storefront',
     groups: groupThreads([thread('main', 'main', 'main', { status: { state: 'inactive', lastActivityAt: now - 5 * min } })]),
+    history: [],
     repo: null,
     prStatus: { kind: 'ok' as const },
     updatedAt: now
