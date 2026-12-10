@@ -280,6 +280,8 @@ On your laptop the Projects panel recognises a workspace on a server: it names t
 these steps, and lists the project's threads there with the state Orca reports (no pull requests,
 since the checkout is not on the laptop). The laptop's own `~/.orca-projects` is not used for it.
 
+<img src="docs/images/panel-remote.png" alt="The Projects panel for a workspace on the Orca server Mac mini: setup steps and the project's threads there" width="420">
+
 SSH hosts and WSL are not served yet: the panel says so for their workspaces.
 
 ## Access it asks for
