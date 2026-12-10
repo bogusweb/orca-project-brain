@@ -852,6 +852,10 @@ orca.plugin.on('overview.changed', (next) => {
   ui.overview = next as OverviewSnapshot
   render()
 })
+// A pull request merged on GitHub sends no event; read again (cached 60 s) when the panel is shown.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && ui.overview?.kind === 'project') void loadOverview()
+})
 // Fires once on subscribe with the current workspace, then on every focus change.
 orca.on('workspace.changed', () => {
   ui.note = null

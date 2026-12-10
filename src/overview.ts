@@ -77,11 +77,17 @@ export type OverviewSnapshot =
 
 const needsPerson = (state: AgentState): boolean => state === 'blocked' || state === 'waiting'
 
+/** Orca marks the workspace `done`, or it has agents and every one of them is done. */
+const isFinished = (thread: ThreadInput): boolean =>
+  thread.status?.state === 'done' ||
+  (thread.agents.length > 0 && thread.agents.every((agent) => agent.state === 'done'))
+
 /**
  * Agents first, because they say what is happening now: one that needs a person puts the
  * workspace in Needs you, one at work in Working. Then the pull request: merged or closed is
  * Resolved, approved or set to auto-merge is Merging, any other open non-draft one is Ready for
- * review. Everything else (no PR, a draft, finished agents) is Idle.
+ * review. With no pull request, finished work (Orca's `done` status, or every agent done) is
+ * Resolved. Everything else (no PR, a draft, no agents) is Idle.
  */
 export const classify = (thread: ThreadInput): GroupId => {
   const status = thread.status?.state
@@ -96,6 +102,7 @@ export const classify = (thread: ThreadInput): GroupId => {
   if (pr && !pr.isDraft) {
     return pr.reviewDecision === 'APPROVED' || pr.autoMerge ? 'landing' : 'ready'
   }
+  if (!pr && isFinished(thread)) return 'resolved'
   return 'idle'
 }
 

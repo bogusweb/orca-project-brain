@@ -278,11 +278,12 @@ export const registerOverview = (
     })
     agents.set(workspaceId, byKey)
     // The coarse workspace status is from the last listing; the agent's own state is newer.
+    const finished = [...byKey.values()].every((agent) => agent.state === 'done')
     shown = {
       ...view,
       rows: view.rows.map((row) =>
         row.id === workspaceId && row.status
-          ? { ...row, status: { ...row.status, state: 'active', lastActivityAt: event.receivedAt } }
+          ? { ...row, status: { ...row.status, state: finished ? 'done' : 'active', lastActivityAt: event.receivedAt } }
           : row
       )
     }

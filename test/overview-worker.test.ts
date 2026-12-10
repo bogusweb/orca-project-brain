@@ -128,7 +128,7 @@ test('an agent event moves a workspace without a new request', async () => {
 
   events.get('agent.status.changed')!({ workspaceId: 'ws-a', paneKey: 'tab:1', terminalId: 't1', state: 'done', receivedAt: 60 })
   await new Promise((resolve) => setTimeout(resolve, 300))
-  assert.equal(groupOf(posts.at(-1)!.payload, 'ws-a'), 'idle')
+  assert.equal(groupOf(posts.at(-1)!.payload, 'ws-a'), 'resolved')
 })
 
 test('events for other workspaces are ignored', async () => {
