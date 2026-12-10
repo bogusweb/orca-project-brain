@@ -309,7 +309,13 @@ export const registerOverview = (
   orca.panels?.handle('overview.get' as never, (async (input: { fresh?: boolean } | null) =>
     snapshot({ fresh: input?.fresh === true })) as never)
   orca.panels?.handle('overview.open' as never, (async (input: { workspaceId: string }) => {
-    await call('workspace.open', { workspaceId: input.workspaceId })
+    try {
+      await call('workspace.open', { workspaceId: input.workspaceId })
+    } catch (error) {
+      orca.log(`opening workspace ${input.workspaceId} failed: ${error instanceof Error ? error.message : String(error)}`)
+      throw error
+    }
+    orca.log(`opened workspace ${input.workspaceId}`)
     return { opened: true }
   }) as never)
   orca.events.on('agent.status.changed' as never, ((event: AgentStatusEvent) =>

@@ -97,6 +97,7 @@ const project: PanelState = {
 }
 
 const requests = {
+  'coordinator.agents': { agents: [{ id: 'claude', name: 'Claude Code', default: true }, { id: 'codex', name: 'Codex', default: false }], selected: 'claude' },
   'project.state': project,
   'overview.get': {
     kind: 'project' as const,
@@ -136,7 +137,22 @@ const withImport: PanelState = {
   }
 }
 
+/** A project with only its main checkout and no bot yet: what a fresh project looks like. */
+const single = {
+  ...requests,
+  'project.state': { project: { ...project.project!, bot: null } },
+  'overview.get': {
+    kind: 'project' as const,
+    projectName: 'storefront',
+    groups: groupThreads([thread('main', 'main', 'main', { status: { state: 'inactive', lastActivityAt: now - 5 * min } })]),
+    repo: null,
+    prStatus: { kind: 'ok' as const },
+    updatedAt: now
+  }
+}
+
 export const scenarios: Record<string, Scenario> = {
+  single: { requests: single, storage: { expanded: 'main', extra: 'bot' } },
   threads: { requests },
   details: { requests, storage: { expanded: 'dark' } },
   context: { requests, storage: { tab: 'context' } },

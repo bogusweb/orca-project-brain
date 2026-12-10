@@ -139,7 +139,10 @@ button.gh:hover .label { color: #fff; }
 .details { margin: 2px 0 6px 24px; padding: 2px 0 2px 14px; border-left: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
 .agent { display: flex; gap: 8px; align-items: center; font-size: 11.5px; min-width: 0; }
 .agent .what { color: var(--muted); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.pr-link { font-size: 11.5px; color: var(--link); display: flex; align-items: center; gap: 5px; min-width: 0; }
+.pr-link { font-size: 11.5px; color: var(--link); display: inline-flex; align-self: flex-start; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+a:focus, .link:focus, .gh:focus, .extra:focus, .tabs button:focus { outline: none; }
+a:focus-visible, .link:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+.gh:focus-visible .label, .extra:focus-visible .ti, .tabs button:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 .pr-link:hover { color: var(--link); text-decoration: underline; }
 .extras { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 2px; }
 .extra { background: none; border: 0; width: 100%; text-align: left; color: inherit; }

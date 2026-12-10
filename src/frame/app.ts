@@ -76,7 +76,9 @@ const ui = {
   note: null as Note | null,
   botSetup: null as BotSetup | null,
   chosenImport: null as string | null,
-  copied: false
+  copied: false,
+  /** What the last Open workspace press did, shown under that link. */
+  opened: null as { id: string; ok: boolean; text: string } | null
 }
 
 // ---------- time ----------
@@ -111,8 +113,9 @@ async function loadAgents(): Promise<void> {
   agentsLoading = true
   try {
     const answer = (await request('coordinator.agents', {})) as { agents: { id: string; name: string; default: boolean }[]; selected: string }
-    ui.agents = answer.agents
-    if (!ui.agent) ui.agent = answer.selected
+    // Anything but a list counts as none, so the picker never asks again in a loop.
+    ui.agents = Array.isArray(answer?.agents) ? answer.agents : []
+    if (!ui.agent && typeof answer?.selected === 'string') ui.agent = answer.selected
   } catch {
     ui.agents = []
   } finally {
@@ -268,7 +271,7 @@ function threadDetails(thread: Thread): string {
           <span class="what">${esc(agent.title ?? '')}</span><span class="mono" style="color:${AGENT_COLORS[agent.state]}">${AGENT_WORDS[agent.state]}</span></div>`
         )
         .join('')
-    : '<span class="note-text">No agent in this workspace now.</span>'
+    : ''
   const pr = thread.pr
     ? `<span class="cap">Pull request</span>
        <a class="pr-link" href="#" data-act="external" data-arg="${attr(thread.pr.url)}"><span class="trunc">#${thread.pr.number} ${esc(thread.pr.title)}</span>
@@ -276,8 +279,9 @@ function threadDetails(thread: Thread): string {
     : ''
   return `<div class="details">
     ${when ? `<span class="mono dim">${esc(when)}</span>` : ''}
-    <span class="cap">Agents</span>${agents}${pr}
+    ${agents ? `<span class="cap">Agents</span>${agents}` : '<span class="mono dim">no agent running here</span>'}${pr}
     <a class="pr-link" href="#" data-act="open-workspace" data-arg="${attr(thread.workspaceId)}">${icons.external()}Open workspace</a>
+    ${ui.opened?.id === thread.workspaceId ? `<span class="mono" style="color:${ui.opened.ok ? 'var(--ready)' : 'var(--danger)'}">${esc(ui.opened.text)}</span>` : ''}
   </div>`
 }
 
@@ -295,7 +299,7 @@ function threadRow(thread: Thread): string {
   return `<div>
     <div class="r">${rowIcon(thread)}
       <button class="link ti" data-act="thread" data-arg="${attr(thread.workspaceId)}" aria-expanded="${open}" title="${attr(thread.summary)}">${esc(thread.name)}</button>
-      <span class="br">${esc(thread.branch ?? '')}</span>
+      <span class="br">${esc(thread.branch && thread.branch !== thread.name ? thread.branch : '')}</span>
       <span class="tag">${esc(tag)}</span>
       <span class="mark" style="color:${markColor}">${stateMark(thread)}</span>
     </div>${sub}${open ? threadDetails(thread) : ''}
@@ -317,7 +321,8 @@ function groupSection(group: ProjectSnapshot['groups'][number], share: number | 
 
 function progressStrip(current: ProjectSnapshot): string {
   const progress = summarizeProgress(current.groups)
-  if (progress.total === 0) return ''
+  // One group alone makes a bar of one colour that says nothing: leave it out until there is a mix.
+  if (progress.total === 0 || progress.segments.length < 2) return ''
   const live = [
     progress.waitingAgents ? `<span style="color:var(--waiting)">${progress.waitingAgents} needs you</span>` : '',
     progress.workingAgents ? `<span style="color:var(--working)">${progress.workingAgents} running</span>` : ''
@@ -351,7 +356,8 @@ function threadsView(): string {
   const all = current.groups.filter((group) => group.threads.length > 0)
   const searching = ui.query.trim() !== ''
   const groups = filterThreads(all, ui.query).filter((group) => group.threads.length > 0)
-  const shares = new Map(summarizeProgress(current.groups).segments.map((segment) => [segment.id, segment.share]))
+  const segments = summarizeProgress(current.groups).segments
+  const shares = new Map(segments.length > 1 ? segments.map((segment) => [segment.id, segment.share]) : [])
   const body =
     all.length === 0
       ? `<div class="card dashed"><span class="title" style="font-weight:500">No threads yet</span>
@@ -594,11 +600,20 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
     render()
   },
   'open-workspace': (arg) => {
-    request('overview.open', { workspaceId: arg }).catch((error: unknown) => {
-      ui.status = { tone: 'danger', text: `Could not open the workspace: ${(error as Error).message}` }
-      render()
-    })
+    const name = ui.overview?.kind === 'project'
+      ? ui.overview.groups.flatMap((group) => group.threads).find((thread) => thread.workspaceId === arg)?.name
+      : undefined
+    request('overview.open', { workspaceId: arg })
+      .then(() => {
+        ui.opened = { id: arg, ok: true, text: `showing ${name ?? 'the workspace'} in Orca` }
+        render()
+      })
+      .catch((error: unknown) => {
+        ui.opened = { id: arg, ok: false, text: `could not open it: ${(error as Error).message}` }
+        render()
+      })
   },
+
   external: (arg) => {
     if (orca.shell) void orca.shell.openExternal(arg)
     else window.open(arg, '_blank', 'noopener')
