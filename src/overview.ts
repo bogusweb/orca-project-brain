@@ -76,6 +76,18 @@ export type OverviewSnapshot =
       prStatus: PrStatus
       updatedAt: number
     }
+  | {
+      /** The focused workspace runs on another Orca host; its Project Brain, if any, runs there. */
+      kind: 'remote'
+      projectName: string
+      host: { kind: 'server' | 'ssh' | 'wsl'; hostId: string; name: string | null }
+      message: string
+      /** What to do on the server; empty for hosts Project Brain does not serve yet. */
+      steps: readonly string[]
+      /** The project's workspaces on that host, by state, as Orca reports them (no pull requests). */
+      groups: { id: GroupId; label: string; threads: Thread[] }[]
+      updatedAt: number
+    }
 
 /** A finished thread kept after its workspace was removed. */
 export type HistoryEntry = {

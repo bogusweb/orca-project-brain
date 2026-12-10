@@ -95,7 +95,8 @@ const setup = (
     orca as any,
     {
       projectForWorkspace: (id: string) => (registered.has(id) ? project(options.enabled ?? true) : undefined),
-      lookUpProject: async () => project(options.enabled ?? true)
+      lookUpProject: async (id: string) => (id.startsWith('ws-remote') ? undefined : project(options.enabled ?? true)),
+      hostName: async (hostId: string) => (hostId === 'runtime:mini' ? 'Mac mini' : null)
     },
     { pullRequests, now: () => 42 }
   )
@@ -297,4 +298,33 @@ test('a corrupt history.json is kept as history.json.bad, not overwritten', asyn
   assert.equal(await readFile(join(homeRoot, 'brain-1', 'history.json.bad'), 'utf8'), '{not json')
   assert.equal(JSON.parse(await readFile(join(homeRoot, 'brain-1', 'history.json'), 'utf8')).history.length, 1)
   await rm(homeRoot, { recursive: true })
+})
+
+test('a workspace on an Orca server shows where Project Brain must run, with its threads', async () => {
+  const status = (state: string) => ({ state, unread: false, terminalCount: 0, lastActivityAt: 5 })
+  const { handlers } = setup({
+    focused: 'ws-remote-1',
+    extraRows: [
+      { id: 'ws-remote-1', name: 'r1', project: 'Shop', projectId: 'srv-p', path: '/srv/shop', branch: 'r1', hostId: 'runtime:mini', status: status('working') } as Row,
+      { id: 'ws-remote-2', name: 'r2', project: 'Shop', projectId: 'srv-p', path: '/srv/shop-2', branch: 'r2', hostId: 'runtime:mini', status: status('inactive') } as Row,
+      { id: 'ws-remote-3', name: 'r3', project: 'Shop', projectId: 'srv-p', path: '/elsewhere', branch: 'r3', hostId: 'runtime:other' } as Row
+    ]
+  })
+  const snapshot = await handlers.get('overview.get')!({})
+  assert.equal(snapshot.kind, 'remote')
+  assert.equal(snapshot.projectName, 'Shop')
+  assert.deepEqual(snapshot.host, { kind: 'server', hostId: 'runtime:mini', name: 'Mac mini' })
+  assert.match(snapshot.message, /Mac mini/)
+  assert.equal(snapshot.steps.length, 3)
+  const ids = snapshot.groups.flatMap((group: any) => group.threads.map((t: any) => t.workspaceId)).sort()
+  assert.deepEqual(ids, ['ws-remote-1', 'ws-remote-2'])
+  assert.equal(groupOf(snapshot, 'ws-remote-1'), 'working')
+})
+
+test('an SSH workspace is named, with no server steps', async () => {
+  const { handlers } = setup({ focused: 'ws-ssh' })
+  const snapshot = await handlers.get('overview.get')!({})
+  assert.equal(snapshot.kind, 'remote')
+  assert.equal(snapshot.host.kind, 'ssh')
+  assert.deepEqual(snapshot.steps, [])
 })

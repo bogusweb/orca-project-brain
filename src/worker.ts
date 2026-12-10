@@ -29,6 +29,7 @@ import {
 import { botSetupSteps, buildBotSoul, projectRootInSoul, suggestedBotName, updateBotHomeSoul, writeBotSoul } from './bot.ts'
 import { archiveBundle, describeImport, findBundles, importBundle, INBOX_FOLDER, isAlreadyImported, type Bundle } from './import.ts'
 import { installServer } from './install.ts'
+import { createHostNames } from './remote.ts'
 import { cliRunner, findOrcaCli, launchAgent, listInstalledAgents, type InstalledAgent, type RunCli } from './orca-cli.ts'
 import { rewriteLaunchPrompt } from './launch-prompt.ts'
 import { registerOverview } from './overview-worker.ts'
@@ -763,7 +764,8 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     message: await dismissImport(String(id ?? ''))
   })) as never)
 
-  const overview = registerOverview(orca, { projectForWorkspace, lookUpProject }, { homeRoot })
+  const hostName = createHostNames(async () => (await orcaCli()) ?? undefined)
+  const overview = registerOverview(orca, { projectForWorkspace, lookUpProject, hostName }, { homeRoot })
   orca.hooks.on('agent.prompt.before' as never, onPrompt as never)
   orca.hooks.on('agent.launch.before' as never, onLaunch as never)
   orca.events.on('workspace.created' as never, (() => {

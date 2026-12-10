@@ -13,6 +13,7 @@ import { icons } from './icons.ts'
 import { tabForKey } from './tab-keys.ts'
 
 type ProjectSnapshot = Extract<OverviewSnapshot, { kind: 'project' }>
+type RemoteSnapshot = Extract<OverviewSnapshot, { kind: 'remote' }>
 type Note = NoteSummary & { content: string }
 type Tab = 'threads' | 'setup' | 'memory'
 type Extra = 'bot' | 'coordinator' | null
@@ -737,9 +738,44 @@ const skeleton = (): string =>
 const footer = (): string =>
   `<div class="foot"><a href="#" class="report" data-act="external" data-arg="${attr(REPORT_URL)}" title="Report a bug or suggest a feature on GitHub">${icons.flag()}Report${icons.external()}</a></div>`
 
+const HOST_WORDS = { server: 'on Orca server', ssh: 'on SSH host', wsl: 'in WSL' } as const
+
+/** Inline `code` in a step, the rest escaped. */
+const stepHtml = (text: string): string =>
+  esc(text).replace(/`([^`]+)`/g, '<code>$1</code>')
+
+/**
+ * A workspace on another Orca host: Project Brain for it runs there, so this panel shows where,
+ * how to set it up, and the project's threads as Orca reports them.
+ */
+function remoteView(current: RemoteSnapshot): string {
+  const where = current.host.name ?? (current.host.kind === 'server' ? 'a paired computer' : current.host.hostId.replace(/^ssh:/, ''))
+  const all = current.groups.filter((group) => group.threads.length > 0)
+  const steps = current.steps.length
+    ? `<ol class="steps">${current.steps.map((step) => `<li>${stepHtml(step)}</li>`).join('')}</ol>`
+    : ''
+  const threads = all.length
+    ? `<div>${all.map((group) => groupSection(group, false)).join('')}</div>`
+    : `<span class="muted" style="font-size:12px">No workspaces of this project on ${esc(where)} yet.</span>`
+  return `<div class="panel">
+    <div class="head">
+      <h1 class="trunc" title="${attr(current.projectName)}">${esc(current.projectName)}</h1>
+      <span class="state remote" title="${attr(current.host.hostId)}">● ${esc(HOST_WORDS[current.host.kind])} ${esc(where)}</span>
+    </div>
+    <div class="card remote" role="note">
+      <span class="title">Project Brain runs where the agents run</span>
+      <span class="text">${esc(current.message)}</span>${steps}
+    </div>
+    ${searchField('q', ui.query, 'Search threads', true)}
+    ${threads}
+    <span class="legend">updated ${ago(current.updatedAt)} · states from Orca; pull requests show on the server</span>
+    ${footer()}</div>`
+}
+
 function view(): string {
   const state = ui.panel
   if (state === null) return `<div class="panel">${skeleton()}</div>`
+  if (!state.project && ui.overview?.kind === 'remote') return remoteView(ui.overview)
   if (!state.project) {
     return `<div class="panel"><div class="card dashed"><span class="title" style="font-weight:500">No project here</span>
       <span class="text">${esc(state.reason ?? 'Open a workspace to see its project.')}</span></div>${footer()}</div>`
