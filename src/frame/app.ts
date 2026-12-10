@@ -27,8 +27,8 @@ const GROUP_COLORS: Record<GroupId, string> = {
   idle: 'var(--idle)',
   resolved: 'var(--resolved)'
 }
-// Text variants: the light-theme waiting/ready fills are too pale for text.
-const MARK_COLORS: Record<GroupId, string> = { ...GROUP_COLORS, waiting: 'var(--waiting-text)', ready: 'var(--ready-text)' }
+// Text variants: the light-theme waiting/ready/landing/resolved fills are too pale for text.
+const MARK_COLORS: Record<GroupId, string> = { ...GROUP_COLORS, waiting: 'var(--waiting-text)', ready: 'var(--ready-text)', landing: 'var(--landing-text)', resolved: 'var(--resolved-text)' }
 const AGENT_COLORS: Record<AgentState, string> = {
   blocked: 'var(--waiting-text)',
   waiting: 'var(--waiting-text)',

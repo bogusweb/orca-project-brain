@@ -19,6 +19,8 @@
   --ready: #6fbf8e;
   --waiting-text: var(--waiting);
   --ready-text: var(--ready);
+  --landing-text: var(--landing);
+  --resolved-text: var(--resolved);
   --landing: #4aa3b8;
   --idle: #8a8f98;
   --resolved: #a08fd8;
@@ -47,6 +49,8 @@
   --ready: #3e9a64;
   --waiting-text: #a55f1f;
   --ready-text: #2f7d50;
+  --landing-text: #23758a;
+  --resolved-text: #6a58b8;
   --landing: #2b8aa0;
   --idle: #8a8f98;
   --resolved: #8270c8;
