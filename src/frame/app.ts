@@ -343,7 +343,7 @@ function progressStrip(current: ProjectSnapshot): string {
   if (progress.total === 0 || progress.segments.length < 2) return ''
   const live = [
     progress.waitingAgents
-      ? `<span style="color:var(--waiting-text, var(--waiting-text))">${plural(progress.waitingAgents, 'agent')} ${progress.waitingAgents === 1 ? 'needs' : 'need'} you</span>`
+      ? `<span style="color:var(--waiting-text)">${plural(progress.waitingAgents, 'agent')} ${progress.waitingAgents === 1 ? 'needs' : 'need'} you</span>`
       : '',
     progress.workingAgents ? `<span style="color:var(--working)">${plural(progress.workingAgents, 'agent')} running</span>` : ''
   ]

@@ -154,7 +154,6 @@ a:focus-visible, .link:focus-visible { text-decoration: underline; text-underlin
 .extras { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 2px; }
 .extra, .trow { background: none; border: 0; width: 100%; text-align: left; color: inherit; }
 .trow:hover .ti { color: var(--strong); }
-.trow:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
 /* Too narrow for a branch to say anything: leave it to the row's tooltip. */
 @container (max-width: 308px) { .trow .br { display: none; } .trow .ti { flex: 1 1 auto; } }
 .extra:hover .ti { color: var(--strong); }
@@ -181,7 +180,7 @@ a:focus-visible, .link:focus-visible { text-decoration: underline; text-underlin
 .status { display: flex; align-items: flex-start; gap: 8px; font: 11px/1.45 var(--mono); }
 .status.success { color: var(--ready-text); }
 .status.danger { color: var(--danger); }
-.status.warn { color: var(--waiting-text, var(--waiting)); }
+.status.warn { color: var(--waiting-text); }
 .status span { flex: 1; min-width: 0; }
 
 /* Prompt and note bodies */
