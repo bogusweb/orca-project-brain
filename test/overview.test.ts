@@ -77,6 +77,10 @@ test('summaries name the agent and the pull request', () => {
     summarize(thread({ agents: [agent('working'), agent('working', { key: 'b' })] }), 'working'),
     '2 agents working'
   )
+  assert.equal(
+    summarize(thread({ agents: [agent('blocked'), agent('waiting', { key: 'b' })] }), 'waiting'),
+    '2 agents need you'
+  )
   assert.equal(summarize(thread({ pr: pr({ reviewDecision: 'APPROVED' }) }), 'landing'), 'PR #7 approved')
   assert.equal(summarize(thread(), 'idle'), 'On feat')
 })
@@ -89,7 +93,7 @@ test('groups come in a fixed order, newest activity first inside each', () => {
   ])
   assert.deepEqual(
     groups.map((group) => group.label),
-    ['Waiting on you', 'Working', 'Ready for review', 'Landing', 'Idle', 'Resolved']
+    ['Needs you', 'Working', 'Ready for review', 'Merging', 'Idle', 'Resolved']
   )
   assert.deepEqual(
     groups.find((group) => group.id === 'working')!.threads.map((t) => t.workspaceId),

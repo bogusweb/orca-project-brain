@@ -204,7 +204,7 @@ function header(project: ProjectView): string {
 
 function statusLine(): string {
   if (!ui.status) return ''
-  return `<div class="status ${ui.status.tone}" role="status"><span>${esc(ui.status.text)}</span>
+  return `<div class="status ${ui.status.tone}" role="${ui.status.tone === 'danger' ? 'alert' : 'status'}"><span>${esc(ui.status.text)}</span>
     <button class="icon-btn" data-act="dismiss-status" aria-label="Dismiss">${icons.close()}</button></div>`
 }
 
@@ -252,17 +252,17 @@ function tabs(): string {
   return `<div class="tabs" role="tablist">${tab('threads', 'Threads')}${tab('context', 'Context')}${tab('memory', 'Memory')}</div>`
 }
 
-/** One character at the end of a row: ! needs you, ● running, R ready, A landing, D draft, M merged. */
+/** The short word at the end of a row, so no one has to decode a letter. */
 const stateMark = (thread: Thread): string => {
-  if (thread.group === 'waiting') return '!'
-  if (thread.group === 'working') return '●'
+  if (thread.group === 'waiting') return 'needs you'
+  if (thread.group === 'working') return 'running'
   const pr = thread.pr
   if (!pr) return ''
-  if (pr.state === 'MERGED') return 'M'
-  if (pr.state === 'CLOSED') return 'C'
-  if (pr.isDraft) return 'D'
-  if (pr.autoMerge || pr.reviewDecision === 'APPROVED') return 'A'
-  return 'R'
+  if (pr.state === 'MERGED') return 'merged'
+  if (pr.state === 'CLOSED') return 'closed'
+  if (pr.isDraft) return 'draft'
+  if (pr.autoMerge || pr.reviewDecision === 'APPROVED') return 'merging'
+  return 'review'
 }
 
 const leadAgent = (thread: Thread): AgentInfo | undefined =>
@@ -316,23 +316,22 @@ function threadRow(thread: Thread): string {
       ? `<div class="sub">${esc(`${lead.agent || 'agent'} · ${lead.title ?? thread.summary}`)}${thread.activeAt ? ` · ${duration(thread.activeAt)}` : ''}</div>`
       : ''
   return `<div>
-    <div class="r">${rowIcon(thread)}
-      <button class="link ti" data-act="thread" data-arg="${attr(thread.workspaceId)}" aria-expanded="${open}" title="${attr(thread.summary)}">${esc(thread.name)}</button>
+    <button class="trow r" data-act="thread" data-arg="${attr(thread.workspaceId)}" aria-expanded="${open}" title="${attr(thread.summary)}">${rowIcon(thread)}
+      <span class="ti">${esc(thread.name)}</span>
       <span class="br">${esc(thread.branch && thread.branch !== thread.name ? thread.branch : '')}</span>
       <span class="tag">${esc(tag)}</span>
       <span class="mark" style="color:${markColor}">${stateMark(thread)}</span>
-    </div>${sub}${open ? threadDetails(thread) : ''}
+    </button>${sub}${open ? threadDetails(thread) : ''}
   </div>`
 }
 
-function groupSection(group: ProjectSnapshot['groups'][number], share: number | null, forceOpen: boolean): string {
+function groupSection(group: ProjectSnapshot['groups'][number], forceOpen: boolean): string {
   const stored = ui.folded[group.id]
   const open = forceOpen || (stored ?? !FOLDED_AT_START.has(group.id))
   return `<div class="sec">
     <button class="gh" data-act="group" data-arg="${group.id}" aria-expanded="${open}">
       <span class="chev">${open ? icons.chevronDown() : icons.chevronRight()}</span>${square(GROUP_COLORS[group.id])}<span class="label">${esc(group.label)}</span>
-      <span class="n">${plural(group.threads.length, 'thread')}</span>
-      <span class="n mono end">${share === null ? '' : `${share}%`}</span>
+      <span class="n end">${plural(group.threads.length, 'thread')}</span>
     </button>
     ${open ? group.threads.map(threadRow).join('') : ''}
   </div>`
@@ -343,15 +342,17 @@ function progressStrip(current: ProjectSnapshot): string {
   // One group alone makes a bar of one colour that says nothing: leave it out until there is a mix.
   if (progress.total === 0 || progress.segments.length < 2) return ''
   const live = [
-    progress.waitingAgents ? `<span style="color:var(--waiting-text)">${progress.waitingAgents} needs you</span>` : '',
-    progress.workingAgents ? `<span style="color:var(--working)">${progress.workingAgents} running</span>` : ''
+    progress.waitingAgents
+      ? `<span style="color:var(--waiting-text, var(--waiting-text))">${plural(progress.waitingAgents, 'agent')} ${progress.waitingAgents === 1 ? 'needs' : 'need'} you</span>`
+      : '',
+    progress.workingAgents ? `<span style="color:var(--working)">${plural(progress.workingAgents, 'agent')} running</span>` : ''
   ]
     .filter(Boolean)
     .join(' ')
   return `<div class="col">
-    <div class="row between mono"><span class="muted">${progress.resolved} of ${progress.total} resolved</span><span>${live}</span></div>
+    <div class="row between mono"><span class="muted">${progress.resolved} of ${plural(progress.total, 'thread')} resolved</span><span>${live}</span></div>
     <div class="bar">${progress.segments
-      .map((segment) => `<span title="${attr(`${segment.label}: ${segment.count}`)}" style="width:${segment.share}%;background:${GROUP_COLORS[segment.id]}"></span>`)
+      .map((segment) => `<span title="${attr(`${segment.label}: ${segment.count} (${segment.share}%)`)}" style="width:${segment.share}%;background:${GROUP_COLORS[segment.id]}"></span>`)
       .join('')}</div>
   </div>`
 }
@@ -360,7 +361,7 @@ function searchField(id: string, value: string, placeholder: string, refresh: bo
   return `<div class="field">${icons.search()}
     <label for="${id}" style="position:absolute;left:-9999px">${esc(placeholder)}</label>
     <input id="${id}" data-model="${id}" type="search" value="${attr(value)}" placeholder="${attr(placeholder)}" autocomplete="off" spellcheck="false">
-    ${refresh ? `<button class="icon-btn" data-act="refresh" aria-label="Refresh" title="Read agents and pull requests again" ${ui.overviewLoading ? 'disabled' : ''}>${icons.refresh()}</button>` : ''}
+    ${refresh ? `<button class="icon-btn" data-act="refresh" aria-label="Refresh" title="Read agents and pull requests again" ${ui.overviewLoading ? 'disabled' : ''}><span class="${ui.overviewLoading ? 'spin' : ''}">${icons.refresh()}</span></button>` : ''}
   </div>`
 }
 
@@ -368,34 +369,32 @@ function threadsView(): string {
   const current = ui.overview
   if (!current) {
     return ui.overviewError
-      ? `<div class="status danger"><span>Threads are unavailable: ${esc(ui.overviewError)}</span></div>`
+      ? `<div class="status danger" role="alert"><span>Threads are unavailable: ${esc(ui.overviewError)}</span></div>`
       : skeleton()
   }
   if (current.kind !== 'project') return `<div class="card dashed"><span class="text">${esc(current.message)}</span></div>`
   const all = current.groups.filter((group) => group.threads.length > 0)
   const searching = ui.query.trim() !== ''
   const groups = filterThreads(all, ui.query).filter((group) => group.threads.length > 0)
-  const segments = summarizeProgress(current.groups).segments
-  const shares = new Map(segments.length > 1 ? segments.map((segment) => [segment.id, segment.share]) : [])
   const body =
     all.length === 0
       ? `<div class="card dashed"><span class="title" style="font-weight:500">No threads yet</span>
          <span class="text">Workspaces of this project show up here with their agents and pull requests.</span></div>`
       : groups.length === 0
         ? `<span class="muted" style="font-size:12px">No thread matches “${esc(ui.query)}”.</span>`
-        : `<div>${groups.map((group) => groupSection(group, searching ? null : (shares.get(group.id) ?? null), searching)).join('')}</div>`
+        : `<div>${groups.map((group) => groupSection(group, searching)).join('')}</div>`
   return `${progressStrip(current)}
     ${searchField('q', ui.query, 'Search threads', true)}
-    ${ui.overviewError ? `<div class="status danger"><span>${esc(ui.overviewError)}</span></div>` : ''}
-    ${current.prStatus.kind === 'unavailable' ? `<span class="mono muted">${esc(current.prStatus.reason)}</span>` : ''}
+    ${ui.overviewError ? `<div class="status danger" role="alert"><span>${esc(ui.overviewError)}</span></div>` : ''}
+    ${current.prStatus.kind === 'unavailable' ? `<div class="status warn" role="status"><span>PR status unavailable. ${esc(current.prStatus.reason)}</span></div>` : ''}
     ${body}`
 }
 
 function extraRow(id: Exclude<Extra, null>, icon: string, title: string, meta: string, body: () => string): string {
   const open = ui.extra === id
   return `<div>
-    <button class="extra r flush" data-act="extra" data-arg="${id}" aria-expanded="${open}">${icon}<span class="ti">${esc(title)}</span>
-      <span class="br">${esc(meta)}</span><span class="mono dim">${open ? '⌄' : '›'}</span></button>
+    <button class="extra r flush" data-act="extra" data-arg="${id}" aria-expanded="${open}"><span class="chev">${open ? icons.chevronDown() : icons.chevronRight()}</span>${icon}<span class="ti">${esc(title)}</span>
+      <span class="br">${esc(meta)}</span></button>
     ${open ? `<div class="extra-body">${body()}</div>` : ''}
   </div>`
 }
@@ -436,7 +435,8 @@ function coordinatorBody(project: ProjectView): string {
   return `<textarea id="task" data-model="task" rows="3" placeholder="What should the team do? Leave empty to just start.">${esc(ui.task)}</textarea>
     <div class="row between">${agentPicker(project)}
       <button class="btn" data-act="coordinator" ${ui.busy ? 'disabled' : ''}>Start</button></div>
-    <span class="mono faint">opens as a chat or a terminal, per Orca's Chat | CLI setting · needs orchestration (Settings → Experimental) · ⌘↵ starts</span>`
+    <span class="mono muted">Opens as a chat or a terminal, as Orca's Chat | CLI setting says.<br>⌘↵ starts it.</span>
+    <span class="mono muted">Needs orchestration: turn it on in Settings → Experimental.</span>`
 }
 
 function threadsTab(project: ProjectView): string {
@@ -448,7 +448,7 @@ function threadsTab(project: ProjectView): string {
       ${extraRow('bot', icons.bot(), 'Project bot', bot ? `${bot.name}` : 'coordinates from chat, Slack, GitHub', () => botBody(project))}
       ${extraRow('coordinator', icons.play(), 'Start a coordinator', `${project.coordinatorAgent} plans and hands out tasks`, () => coordinatorBody(project))}
     </div>
-    <span class="legend">${updated}R ready · A landing · D draft · M merged</span>`
+    <span class="legend">${updated}review = open PR · merging = approved or auto-merge</span>`
 }
 
 function section(title: string, color: string, meta: string, body: string): string {
@@ -559,7 +559,7 @@ function turnOn(project: ProjectView): string {
 }
 
 const skeleton = (): string =>
-  `<div class="skeleton" aria-label="Loading"><span style="width:60%"></span><span style="width:85%"></span><span style="width:40%"></span></div>`
+  `<div class="skeleton" role="status" aria-busy="true" aria-label="Loading"><span style="width:60%"></span><span style="width:85%"></span><span style="width:40%"></span></div>`
 
 /** Always at the bottom of the panel: a bug or an idea goes to the repository's issue forms. */
 const footer = (): string =>

@@ -74,7 +74,7 @@ a:hover, .link:hover { color: var(--strong); }
 :focus-visible { outline: 2px solid var(--link); outline-offset: 1px; border-radius: 3px; }
 svg { flex: none; display: block; }
 
-.panel { padding: 16px 16px 20px; display: flex; flex-direction: column; gap: 12px; min-height: 100vh; }
+.panel { container-type: inline-size; padding: 16px 16px 20px; display: flex; flex-direction: column; gap: 12px; min-height: 100vh; }
 
 .mono { font: 11px/1.45 var(--mono); }
 .muted { color: var(--muted); }
@@ -130,7 +130,7 @@ textarea:focus { border-color: var(--focus); }
 .sec { border-top: 1px solid var(--line); padding: 12px 0 10px; display: flex; flex-direction: column; gap: 2px; }
 .gh { display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0 0 6px; font: 600 12.5px var(--sans); color: var(--strong); width: 100%; text-align: left; }
 button.gh:hover .label { color: var(--strong); }
-.gh .chev { color: var(--muted); }
+.gh .chev, .extra .chev { color: var(--muted); display: flex; }
 .gh .end { margin-left: auto; }
 .sq { width: 9px; height: 9px; border-radius: 2px; flex: none; }
 .n { font-weight: 400; color: var(--muted); font-size: 11.5px; }
@@ -141,7 +141,7 @@ button.gh:hover .label { color: var(--strong); }
 .note-title { max-width: 55%; }
 .br { font: 11px var(--mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; min-width: 0; }
 .tag { font: 11px var(--mono); color: var(--dim); flex: none; }
-.mark { font: 11px var(--mono); flex: none; width: 14px; text-align: right; }
+.mark { font: 11px var(--mono); flex: none; min-width: 14px; text-align: right; }
 .sub { padding: 0 0 4px 40px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .details { margin: 2px 0 6px 24px; padding: 2px 0 2px 14px; border-left: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
@@ -149,10 +149,14 @@ button.gh:hover .label { color: var(--strong); }
 .agent .what { color: var(--muted); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pr-link { font-size: 11.5px; color: var(--link); display: inline-flex; align-self: flex-start; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 a:focus-visible, .link:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
-.gh:focus-visible .label, .extra:focus-visible .ti, .tabs button:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.gh:focus-visible .label, .extra:focus-visible .ti, .trow:focus-visible .ti, .tabs button:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 .pr-link:hover { color: var(--link); text-decoration: underline; }
 .extras { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 2px; }
-.extra { background: none; border: 0; width: 100%; text-align: left; color: inherit; }
+.extra, .trow { background: none; border: 0; width: 100%; text-align: left; color: inherit; }
+.trow:hover .ti { color: var(--strong); }
+.trow:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
+/* Too narrow for a branch to say anything: leave it to the row's tooltip. */
+@container (max-width: 308px) { .trow .br { display: none; } .trow .ti { flex: 1 1 auto; } }
 .extra:hover .ti { color: var(--strong); }
 .extra-body { padding: 4px 0 10px 22px; display: flex; flex-direction: column; gap: 8px; }
 .legend { font: 11px var(--mono); color: var(--muted); }
@@ -177,6 +181,7 @@ a:focus-visible, .link:focus-visible { text-decoration: underline; text-underlin
 .status { display: flex; align-items: flex-start; gap: 8px; font: 11px/1.45 var(--mono); }
 .status.success { color: var(--ready-text); }
 .status.danger { color: var(--danger); }
+.status.warn { color: var(--waiting-text, var(--waiting)); }
 .status span { flex: 1; min-width: 0; }
 
 /* Prompt and note bodies */
@@ -194,6 +199,9 @@ pre { margin: 0; font: 11px/1.5 var(--mono); color: var(--text); background: var
 .md a { color: var(--link); }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
 
+.spin { display: flex; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .skeleton { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
 .skeleton span { height: 9px; border-radius: 3px; background: var(--line); }
 

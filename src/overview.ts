@@ -32,10 +32,10 @@ export type PullRequestInfo = {
 export type GroupId = 'waiting' | 'working' | 'ready' | 'landing' | 'idle' | 'resolved'
 
 export const GROUPS: readonly { id: GroupId; label: string }[] = [
-  { id: 'waiting', label: 'Waiting on you' },
+  { id: 'waiting', label: 'Needs you' },
   { id: 'working', label: 'Working' },
   { id: 'ready', label: 'Ready for review' },
-  { id: 'landing', label: 'Landing' },
+  { id: 'landing', label: 'Merging' },
   { id: 'idle', label: 'Idle' },
   { id: 'resolved', label: 'Resolved' }
 ]
@@ -79,8 +79,8 @@ const needsPerson = (state: AgentState): boolean => state === 'blocked' || state
 
 /**
  * Agents first, because they say what is happening now: one that needs a person puts the
- * workspace in Waiting on you, one at work in Working. Then the pull request: merged or closed is
- * Resolved, approved or set to auto-merge is Landing, any other open non-draft one is Ready for
+ * workspace in Needs you, one at work in Working. Then the pull request: merged or closed is
+ * Resolved, approved or set to auto-merge is Merging, any other open non-draft one is Ready for
  * review. Everything else (no PR, a draft, finished agents) is Idle.
  */
 export const classify = (thread: ThreadInput): GroupId => {
@@ -126,7 +126,9 @@ export const summarize = (thread: ThreadInput, group: GroupId): string => {
   )
   const [first] = urgent
   if (first && urgent.length === 1) parts.push(`${agentLabel(first)} ${STATE_WORDS[first.state]}`)
-  if (first && urgent.length > 1) parts.push(`${urgent.length} agents ${STATE_WORDS[first.state]}`)
+  if (first && urgent.length > 1) {
+    parts.push(`${urgent.length} agents ${first.state === 'working' ? 'working' : 'need you'}`)
+  }
   if (!first && group === 'waiting') parts.push('An agent needs you')
   if (!first && group === 'working') parts.push('Agent working')
   if (thread.pr) parts.push(prLabel(thread.pr))
