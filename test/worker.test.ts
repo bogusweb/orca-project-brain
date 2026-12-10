@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { projectIdFor, projectPaths } from '../src/home.ts'
+import { projectIdFor, projectPaths, repositoryHomeId } from '../src/home.ts'
 import { quotePosix, readLaunchPrompt } from '../src/launch-prompt.ts'
 import { BLOCK_OPEN } from '../src/prompt.ts'
 import { createWorker } from '../src/worker.ts'
@@ -210,9 +210,11 @@ test('a launch prompt that only mentions the tag still gets the block, once', as
 })
 
 test('turning on imports the one bundle for this project; the panel lists and imports by id', async () => {
-  const { commands, requests, home, repo, paths } = await setup()
+  const { commands, requests, home, repo } = await setup()
   await mkdir(join(repo, '.git'), { recursive: true })
   await writeFile(join(repo, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/brain.git\n')
+  // With a remote the project lives in the repository's home, not the one named by Orca's id.
+  const paths = projectPaths(home, repositoryHomeId('acme/brain'))
   const bundle = join(home, 'inbox', 'brain')
   await mkdir(join(bundle, 'memory'), { recursive: true })
   await writeFile(join(bundle, 'bundle.json'), JSON.stringify({ repository: 'acme/brain', name: 'Brain export' }))
