@@ -263,6 +263,25 @@ file inside the plugin. The worker copies `mcp/server.mjs` and `mcp/memory.mjs` 
 The server finds its project from its working directory (or a `path` the agent passes)
 through `workspaces.json`.
 
+## Projects on an Orca server
+
+When a project lives on a [Remote Orca Server](https://www.onorca.dev/docs/remote-servers),
+its agents run on that server, and Orca asks the **server's** plugins before they start. So
+Project Brain runs where the agents run:
+
+1. On the server, use the Orca desktop app, or `orca serve` on a Mac. A headless `orca serve`
+   on Linux (orcad) loads no plugins at all, so Project Brain cannot run there.
+2. Install Project Brain on the server: Settings → Plugins in Orca there, or from your laptop
+   `orca plugin install bogusweb.project-brain --environment <server>`.
+3. In Orca on the server, open the project and run **Projects: Enable in this project**. The
+   project's home (`~/.orca-projects`, instructions, memory, bot) is on the server.
+
+On your laptop the Projects panel recognises a workspace on a server: it names the server, shows
+these steps, and lists the project's threads there with the state Orca reports (no pull requests,
+since the checkout is not on the laptop). The laptop's own `~/.orca-projects` is not used for it.
+
+SSH hosts and WSL are not served yet: the panel says so for their workspaces.
+
 ## Access it asks for
 
 ### Why "Full access"
@@ -280,7 +299,9 @@ What the worker actually does outside Orca's host API:
   the copied MCP server in `bin/`);
 - reads `.orca/projects.json` in the repositories of your projects;
 - runs `gh pr list` (read-only) for the PR state in Threads, when `gh` is installed; `gh` uses
-  its own GitHub sign-in.
+  its own GitHub sign-in;
+- runs Orca's own CLI: `orca agent launch` / `orca agent installed` for the coordinator, and
+  `orca host list` (read-only) to name the server a workspace is on.
 
 It does not read other files, open network connections itself, or touch SSH keys or other
 saved logins.
@@ -297,7 +318,8 @@ The code is small and has no dependencies, so you can check this in `src/` and `
 Hooks: `agent.launch.before` (remembers which workspace a terminal belongs to, puts the project
 block in front of a launch prompt carried in the command, and adds model flags only to the
 coordinator launch you started) and `agent.prompt.before` (adds the project block). Both pass the event unchanged on
-any error. Local workspaces only: SSH, WSL and `runtime:` hosts are left alone.
+any error. Local workspaces only: SSH, WSL and `runtime:` hosts are left alone (a server runs its
+own copy of the plugin, see [Projects on an Orca server](#projects-on-an-orca-server)).
 
 MCP server `projects`: runs `node` with the installed `server.mjs`; it reads and writes only
 `~/.orca-projects`. No network, no telemetry, no dependencies.

@@ -21,6 +21,7 @@ import {
 } from './overview.ts'
 import { projectPaths, readTextOrNull, writeTextAtomic } from './home.ts'
 import { isBotHome, isLocalWorkspace } from './registry.ts'
+import { remoteHostOf, remoteReason, SERVER_STEPS } from './remote.ts'
 import type { ProjectState } from './worker.ts'
 
 const POST_DEBOUNCE_MS = 250
@@ -30,6 +31,8 @@ const RESYNC_DEBOUNCE_MS = 500
 type WorkspaceRow = {
   id: string
   name: string
+  /** Orca's name for the workspace's project. */
+  project?: string | null
   projectId?: string | null
   path: string
   branch: string | null
@@ -64,6 +67,8 @@ export type OverviewDeps = {
   projectForWorkspace(workspaceId: string): ProjectState | undefined
   /** As projectForWorkspace, refreshing once for a workspace not seen yet. */
   lookUpProject(workspaceId: string): Promise<ProjectState | undefined>
+  /** The name the person gave an Orca host (`ssh:…`, `runtime:…`); null when unknown. */
+  hostName?(hostId: string): Promise<string | null>
 }
 
 export type OverviewOptions = {
@@ -320,6 +325,39 @@ export const registerOverview = (
     return run
   }
 
+  /**
+   * A workspace on another Orca host: its project's workspaces on that host, by the state Orca
+   * reports. Pull requests and history need the checkout, which is not on this computer.
+   */
+  const remoteSnapshot = async (all: readonly WorkspaceRow[], focused: WorkspaceRow): Promise<OverviewSnapshot> => {
+    const where = remoteHostOf(focused)!
+    const sameProject = (row: WorkspaceRow): boolean =>
+      row.id === focused.id || (!!focused.projectId && row.projectId === focused.projectId && row.hostId === focused.hostId)
+    const rows = all.filter((row) => sameProject(row) && !isBotHome(row.path))
+    const [name] = await Promise.all([
+      deps.hostName ? deps.hostName(where.hostId).catch(() => null) : Promise.resolve(null),
+      loadAgents(rows)
+    ])
+    const host = { ...where, name }
+    const inputs: ThreadInput[] = rows.map((row) => ({
+      workspaceId: row.id,
+      name: row.name,
+      branch: row.branch,
+      status: row.status ? { state: row.status.state, lastActivityAt: row.status.lastActivityAt } : null,
+      agents: [...(agents.get(row.id)?.values() ?? [])],
+      pr: null
+    }))
+    return {
+      kind: 'remote',
+      projectName: focused.project || focused.name,
+      host,
+      message: remoteReason(host),
+      steps: host.kind === 'server' ? SERVER_STEPS : [],
+      groups: groupThreads(inputs),
+      updatedAt: now()
+    }
+  }
+
   const snapshot = async ({ fresh = false } = {}): Promise<OverviewSnapshot> => {
     const context = await call<{ workspaceId?: string } | null>('workspace.readContext')
     if (!context?.workspaceId) {
@@ -327,6 +365,14 @@ export const registerOverview = (
       return { kind: 'no-workspace', message: 'Open a workspace to see its project.' }
     }
     const workspaceId = context.workspaceId
+    const listing = listWorkspaces()
+    // Settled here; awaited again below for a local project.
+    listing.catch(() => undefined)
+    const focusedRow = (await listing.catch(() => [] as WorkspaceRow[])).find((row) => row.id === workspaceId)
+    if (focusedRow && remoteHostOf(focusedRow)) {
+      shown = undefined
+      return remoteSnapshot(await listing, focusedRow)
+    }
     const project = await deps.lookUpProject(workspaceId)
     if (!project) {
       shown = undefined
@@ -343,7 +389,7 @@ export const registerOverview = (
         message: 'Projects is off here. Run "Projects: Enable in this project" to turn it on.'
       }
     }
-    const all = await listWorkspaces()
+    const all = await listing
     const rows = projectRows(all, workspaceId, project)
     const [prs] = await Promise.all([
       pullRequests.forProject(project.projectRoot, { fresh }),

@@ -2,6 +2,7 @@
 // store screenshots show, so they need no live workspaces. Scenarios pick a tab, a theme or a state.
 import { groupThreads, type AgentInfo, type PullRequestInfo, type ThreadInput } from '../../src/overview.ts'
 import type { PanelState } from '../../src/protocol.ts'
+import { remoteReason, SERVER_STEPS } from '../../src/remote.ts'
 
 const now = Date.now()
 const min = 60_000
@@ -188,7 +189,29 @@ const single = {
   }
 }
 
+/** A workspace on a paired Orca server: Project Brain runs there, this panel says so. */
+const remote = {
+  ...requests,
+  'project.state': { project: null, reason: 'This workspace is not in a local project.' },
+  'overview.get': {
+    kind: 'remote' as const,
+    projectName: 'storefront',
+    host: { kind: 'server' as const, hostId: 'runtime:mac-mini', name: 'Mac mini' },
+    message: remoteReason({ kind: 'server', hostId: 'runtime:mac-mini', name: 'Mac mini' }),
+    steps: SERVER_STEPS,
+    groups: groupThreads([
+      thread('checkout', 'checkout', 'feat/checkout', {
+        status: { state: 'working', lastActivityAt: now - 3 * min },
+        agents: [{ key: 't1', title: 'Wire the payment step', agent: 'claude', state: 'working', since: now - 12 * min }]
+      }),
+      thread('main', 'main', 'main', { status: { state: 'inactive', lastActivityAt: now - 2 * 3_600_000 } })
+    ]),
+    updatedAt: now
+  }
+}
+
 export const scenarios: Record<string, Scenario> = {
+  remote: { requests: remote },
   single: { requests: single, storage: { expanded: 'main', extra: 'bot' } },
   threads: { requests },
   details: { requests, storage: { expanded: 'dark' } },
