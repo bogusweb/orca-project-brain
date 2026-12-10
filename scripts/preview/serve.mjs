@@ -17,7 +17,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const args = process.argv.slice(2)
 const shotDir = args.includes('--shot') ? resolve(args[args.indexOf('--shot') + 1] ?? 'shots') : null
 const width = Number(args.includes('--width') ? args[args.indexOf('--width') + 1] : 420)
-const port = 4417
+const port = Number(process.env.PORT ?? 4417)
 
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.ts': 'text/javascript' }
 
@@ -36,19 +36,37 @@ document.documentElement.style.setProperty('--orca-background', theme === 'light
 localStorage.clear()
 for (const [key, value] of Object.entries(scenario.storage ?? {})) localStorage.setItem('pb.' + key, JSON.stringify(value))
 const none = { dispose() {} }
+const calls = {}
+const handlers = {}
 window.orca = {
   api: { major: 1, minor: 10 },
   locale: 'en-GB',
   host: { call: async () => null, has: () => false },
   on: () => none,
   plugin: {
-    request: async (name) => structuredClone(scenario.requests[name] ?? { message: 'Done.' }),
-    on: () => none
+    request: async (name) => {
+      const n = (calls[name] = (calls[name] ?? 0) + 1)
+      return structuredClone(scenario.requests[name + '#' + n] ?? scenario.requests[name] ?? { message: 'Done.' })
+    },
+    on: (name, handler) => ((handlers[name] ??= []).push(handler), none)
   },
   storage: { get: async () => null, set: async () => {}, delete: async () => {}, keys: async () => [], onDidChange: () => none }
 }
-if (params.get('open')) setTimeout(() => document.querySelector('[data-act="note"]')?.click(), 50)
 await import('/src/frame/app.ts')
+// The scenario's steps: clicks, typing into the editor, panel events.
+const pause = () => new Promise((done) => setTimeout(done, 60))
+for (const step of scenario.steps ?? []) {
+  await pause()
+  if (typeof step === 'string') document.querySelector(step)?.click()
+  else if ('emit' in step) (handlers[step.emit] ?? []).forEach((handler) => handler({}))
+  else {
+    const field = document.querySelector('textarea.editor')
+    field.value += step.type
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+}
+await pause()
+window.__stepsDone = true
 `
 
 const server = createServer(async (req, res) => {
@@ -86,8 +104,9 @@ if (!shotDir) {
     const page = await browser.newPage({ viewport: { width, height: 400 }, deviceScaleFactor: 2 })
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
-    await page.goto(`http://localhost:${port}/?scenario=${name}${name === 'note' ? '&open=1' : ''}`)
-    await page.waitForTimeout(400)
+    await page.goto(`http://localhost:${port}/?scenario=${name}`)
+    await page.waitForFunction(() => window.__stepsDone)
+    await page.waitForTimeout(100)
     await page.screenshot({ path: join(shotDir, `${name}.png`), fullPage: true })
     if (errors.length) console.error(`${name}: ${errors.join('; ')}`)
     await page.close()

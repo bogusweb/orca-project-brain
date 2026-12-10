@@ -74,6 +74,26 @@ const threads: ThreadInput[] = [
   })
 ]
 
+const INSTRUCTIONS = `# Project instructions: storefront
+
+<!-- Every agent Orca starts in this project reads this file first. -->
+
+## Communication
+- Talk to the team in English: short, result first.
+- Plugin text (UI, README, commits) is in English.
+
+## What the team approved
+- **Only a maintainer merges.** Open PRs, check CI.
+- Release tags only on an explicit message.
+
+## Repo rules
+- Before a PR: \`npm test\`, \`tsc\`, \`orca plugin validate\`.
+- No build step, no binaries.
+`
+
+// What a new project starts with (INSTRUCTIONS_TEMPLATE in src/home.ts).
+const TEMPLATE = '# Project instructions\n\n<!-- Every agent Orca starts in this project reads this file first. Up to 16 000 characters. -->\n'
+
 const project: PanelState = {
   project: {
     projectId: 'storefront',
@@ -83,7 +103,7 @@ const project: PanelState = {
     goal: 'A fast storefront that ships every week',
     homePath: '/Users/me/.orca-projects/storefront',
     instructionsPath: '/Users/me/.orca-projects/storefront/INSTRUCTIONS.md',
-    instructionsLength: 6_420,
+    instructionsLength: INSTRUCTIONS.length,
     coordinatorAgent: 'claude',
     bot: { workspaceId: 'storefront-bot', name: 'Storefront bot', path: '/Users/me/bots/storefront' },
     notes: [
@@ -96,9 +116,11 @@ const project: PanelState = {
   }
 }
 
+
 const requests = {
   'coordinator.agents': { agents: [{ id: 'claude', name: 'Claude Code', default: true }, { id: 'codex', name: 'Codex', default: false }], selected: 'claude' },
   'project.state': project,
+  'instructions.read': { content: INSTRUCTIONS, mtimeMs: now - 2 * 3_600_000 },
   'overview.get': {
     kind: 'project' as const,
     projectName: 'storefront',
@@ -123,8 +145,13 @@ Return \`{ "error": { "code", "message" } }\` with a 4xx or 5xx status. **Never*
 > Pagination: \`?cursor=\` and \`limit\` (max 100).
 `
 
+/** A click on a selector, text appended to the editor, or a panel event: what serve.mjs plays after load. */
+export type Step = string | { type: string } | { emit: string }
+
 export type Scenario = {
   requests: Record<string, unknown>
+  /** Played in order once the page is up; a request named `name#2` answers that request's second call. */
+  steps?: Step[]
   storage?: Record<string, unknown>
   theme?: 'dark' | 'light'
 }
@@ -157,7 +184,36 @@ export const scenarios: Record<string, Scenario> = {
   details: { requests, storage: { expanded: 'dark' } },
   setup: { requests, storage: { tab: 'setup' } },
   memory: { requests, storage: { tab: 'memory' } },
-  note: { requests: { ...requests, 'memory.read': { ...project.project!.notes[0]!, content: NOTE } }, storage: { tab: 'memory' } },
+  note: {
+    requests: { ...requests, 'memory.read': { ...project.project!.notes[0]!, content: NOTE } },
+    storage: { tab: 'memory' },
+    steps: ['[data-act="note"]']
+  },
+  instructionsView: { requests, storage: { tab: 'setup' }, steps: ['[data-act="view-instructions"]'] },
+  instructionsEdit: {
+    requests,
+    storage: { tab: 'setup' },
+    steps: ['[data-act="edit-instructions"]', { type: '\n- New: mockups go to the maintainer for acceptance first.' }]
+  },
+  // Over the limit, and the file changed on disk (the second read has a newer mtime).
+  instructionsWarnings: {
+    requests: { ...requests, 'instructions.read#2': { content: INSTRUCTIONS, mtimeMs: now } },
+    storage: { tab: 'setup' },
+    steps: ['[data-act="edit-instructions"]', { type: `\n${'Keep every answer short. '.repeat(700)}` }, { emit: 'project.changed' }]
+  },
+  instructionsDrop: {
+    requests,
+    storage: { tab: 'setup' },
+    steps: ['[data-act="edit-instructions"]', { type: '\n- One more rule.' }, '[data-act="cancel-edit"]']
+  },
+  instructionsEmpty: {
+    requests: {
+      ...requests,
+      'project.state': { project: { ...project.project!, instructionsLength: TEMPLATE.length } },
+      'instructions.read': { content: TEMPLATE, mtimeMs: now - 2 * 3_600_000 }
+    },
+    storage: { tab: 'setup' }
+  },
   bot: { requests, storage: { extra: 'bot' } },
   import: { requests: { ...requests, 'project.state': withImport } },
   off: { requests: { ...requests, 'project.state': off } },

@@ -2,9 +2,9 @@
 // hooks answer without reading the disk, and keeps `workspaces.json` current for the MCP server.
 
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { GOAL_MAX_LENGTH, resolveConfig, type AgentChoice, type ResolvedConfig } from './config.ts'
 import {
@@ -718,6 +718,31 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
       throw new Error(`Orca would not open it (${errorMessage(error)}). The file is ${path}`)
     }
     return { message: 'Opened INSTRUCTIONS.md in the editor.' }
+  }) as never)
+
+  // The panel's own view and editor for INSTRUCTIONS.md. mtimeMs is the edit's base: a save
+  // against a newer file is a conflict unless forced.
+  const instructionsMtime = (path: string): Promise<number> => stat(path).then((info) => info.mtimeMs, () => 0)
+  orca.panels?.handle?.('instructions.read' as never, (async () => {
+    const project = await activeProject()
+    if (typeof project === 'string') throw new Error(project)
+    const path = projectPaths(homeRoot, project.projectId).instructions
+    // The mtime first: a write in between then looks like a conflict, never a silent overwrite.
+    const mtimeMs = await instructionsMtime(path)
+    return { content: (await readTextOrNull(path)) ?? '', mtimeMs }
+  }) as never)
+  orca.panels?.handle?.('instructions.save' as never, (async (input: { content: string; baseMtimeMs: number; force?: boolean }) => {
+    const project = await activeProject()
+    if (typeof project === 'string') throw new Error(project)
+    if (!project.config.enabled) throw new Error(`Turn Projects on in ${project.name} first.`)
+    if (typeof input?.content !== 'string') throw new Error('Nothing to save.')
+    const path = projectPaths(homeRoot, project.projectId).instructions
+    const current = await instructionsMtime(path)
+    if (!input.force && current !== input.baseMtimeMs) return { saved: false, conflict: true, mtimeMs: current }
+    await mkdir(dirname(path), { recursive: true })
+    await writeTextAtomic(path, input.content)
+    await refresh()
+    return { saved: true, mtimeMs: await instructionsMtime(path), message: 'Saved INSTRUCTIONS.md.' }
   }) as never)
 
   orca.panels?.handle?.('project.import' as never, (async ({ id }: { id: string }) => ({
