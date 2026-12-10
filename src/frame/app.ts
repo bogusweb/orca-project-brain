@@ -71,6 +71,7 @@ const ui = {
   goalDraft: null as string | null,
   task: '',
   /** The agents Orca can start, for the coordinator; null until first loaded. */
+  agentsFailed: false,
   agents: null as { id: string; name: string; default: boolean }[] | null,
   agent: '',
   note: null as Note | null,
@@ -113,15 +114,20 @@ async function loadAgents(): Promise<void> {
   agentsLoading = true
   try {
     const answer = (await request('coordinator.agents', {})) as { agents: { id: string; name: string; default: boolean }[]; selected: string }
-    // Anything but a list counts as none, so the picker never asks again in a loop.
-    ui.agents = Array.isArray(answer?.agents) ? answer.agents : []
+    ui.agents = answer?.agents ?? []
     if (!ui.agent && typeof answer?.selected === 'string') ui.agent = answer.selected
   } catch {
     ui.agents = []
+    ui.agentsFailed = true
   } finally {
     agentsLoading = false
     render()
   }
+}
+
+/** Agents load once per workspace, when the coordinator row is open; never from render. */
+const ensureAgents = (): void => {
+  if (ui.extra === 'coordinator' && !ui.agents) void loadAgents()
 }
 
 async function loadProject(): Promise<void> {
@@ -131,6 +137,7 @@ async function loadProject(): Promise<void> {
     ui.panel = { project: null, reason: `Projects could not load: ${(error as Error).message}` }
   }
   render()
+  ensureAgents()
 }
 
 let overviewTicket = 0
@@ -372,12 +379,12 @@ function threadsView(): string {
     ${body}`
 }
 
-function extraRow(id: Exclude<Extra, null>, icon: string, title: string, meta: string, body: string): string {
+function extraRow(id: Exclude<Extra, null>, icon: string, title: string, meta: string, body: () => string): string {
   const open = ui.extra === id
   return `<div>
     <button class="extra r flush" data-act="extra" data-arg="${id}" aria-expanded="${open}">${icon}<span class="ti">${esc(title)}</span>
       <span class="br">${esc(meta)}</span><span class="mono dim">${open ? '⌄' : '›'}</span></button>
-    ${open ? `<div class="extra-body">${body}</div>` : ''}
+    ${open ? `<div class="extra-body">${body()}</div>` : ''}
   </div>`
 }
 
@@ -403,13 +410,14 @@ function botBody(project: ProjectView): string {
 }
 
 function agentPicker(project: ProjectView): string {
-  if (!ui.agents) void loadAgents()
-  const agents = ui.agents ?? [{ id: project.coordinatorAgent, name: project.coordinatorAgent, default: false }]
+  const fallback = { id: project.coordinatorAgent, name: project.coordinatorAgent, default: false }
+  const agents = ui.agents?.length ? ui.agents : [fallback]
+  const note = ui.agentsFailed ? 'Could not load agents' : ui.agents?.length === 0 ? 'No agents found' : ''
   const selected = ui.agent || project.coordinatorAgent
   return `<label class="row" style="gap:6px"><span class="cap">Agent</span>
     <select data-model="agent" aria-label="Coordinator agent">${agents
       .map((agent) => `<option value="${attr(agent.id)}" ${agent.id === selected ? 'selected' : ''}>${esc(agent.name)}${agent.default ? ' (default)' : ''}</option>`)
-      .join('')}</select></label>`
+      .join('')}</select></label>${note ? `<span class="mono muted">${esc(note)}, using ${esc(project.coordinatorAgent)}</span>` : ''}`
 }
 
 function coordinatorBody(project: ProjectView): string {
@@ -425,8 +433,8 @@ function threadsTab(project: ProjectView): string {
   const bot = project.bot
   return `${threadsView()}
     <div class="extras">
-      ${extraRow('bot', icons.bot(), 'Project bot', bot ? `${bot.name}` : 'coordinates from chat, Slack, GitHub', botBody(project))}
-      ${extraRow('coordinator', icons.play(), 'Start a coordinator', `${project.coordinatorAgent} plans and hands out tasks`, coordinatorBody(project))}
+      ${extraRow('bot', icons.bot(), 'Project bot', bot ? `${bot.name}` : 'coordinates from chat, Slack, GitHub', () => botBody(project))}
+      ${extraRow('coordinator', icons.play(), 'Start a coordinator', `${project.coordinatorAgent} plans and hands out tasks`, () => coordinatorBody(project))}
     </div>
     <span class="legend">${updated}R ready · A landing · D draft · M merged</span>`
 }
@@ -621,6 +629,7 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
   extra: (arg) => {
     ui.extra = ui.extra === arg ? null : (arg as Extra)
     keep('extra', ui.extra)
+    ensureAgents()
     render()
   },
   'bot-prepare': () =>
@@ -760,6 +769,7 @@ orca.on('workspace.changed', () => {
   ui.botSetup = null
   ui.goalDraft = null
   ui.agents = null
+  ui.agentsFailed = false
   ui.agent = ''
   ui.status = null
   ui.expanded = null
