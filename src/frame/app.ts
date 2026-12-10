@@ -9,6 +9,7 @@ import { asAgentList, filterThreads, summarizeProgress } from '../overview.ts'
 import { BUNDLE_PROMPT } from '../import-prompt.ts'
 import { escapeHtml as esc, renderMarkdown, withoutTitleHeading } from './markdown.ts'
 import { icons } from './icons.ts'
+import { tabForKey } from './tab-keys.ts'
 
 type ProjectSnapshot = Extract<OverviewSnapshot, { kind: 'project' }>
 type Note = NoteSummary & { content: string }
@@ -247,7 +248,7 @@ function importCard(project: ProjectView): string {
 
 function tabs(): string {
   const tab = (id: Tab, label: string) =>
-    `<button role="tab" data-act="tab" data-arg="${id}" aria-selected="${ui.tab === id}">${label}</button>`
+    `<button role="tab" id="tab-${id}" ${ui.tab === id ? `aria-controls="panel-${id}" ` : ''}tabindex="${ui.tab === id ? 0 : -1}" data-act="tab" data-arg="${id}" aria-selected="${ui.tab === id}">${label}</button>`
   return `<div class="tabs" role="tablist">${tab('threads', 'Threads')}${tab('context', 'Context')}${tab('memory', 'Memory')}</div>`
 }
 
@@ -574,7 +575,7 @@ function view(): string {
   const project = state.project
   const content = !project.enabled
     ? turnOn(project)
-    : `${tabs()}${ui.tab === 'threads' ? threadsTab(project) : ui.tab === 'context' ? contextTab(project) : memoryTab(project)}`
+    : `${tabs()}<div role="tabpanel" id="panel-${ui.tab}" aria-labelledby="tab-${ui.tab}">${ui.tab === 'threads' ? threadsTab(project) : ui.tab === 'context' ? contextTab(project) : memoryTab(project)}</div>`
   return `<div class="panel">${header(project)}${statusLine()}${importCard(project)}${content}${footer()}</div>`
 }
 
@@ -584,9 +585,14 @@ const root = document.getElementById('root')!
 /** CSS selector to focus after the next render (the focused element is rebuilt, so focus would fall to body). */
 let focusAfter = ''
 
+let pendingFocus: { act: string; arg: string } | null = null
+
 function render(): void {
   const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
   const focusId = active && root.contains(active) ? active.id : ''
+  // Buttons have no id: remember which action they trigger and refocus that one.
+  const focusAct = active && root.contains(active) && !focusId ? active.dataset.act : undefined
+  const focusArg = active?.dataset.arg ?? ''
   const selection = focusId && 'selectionStart' in active! ? [active!.selectionStart, active!.selectionEnd] : null
   const scroll = document.scrollingElement?.scrollTop ?? 0
   root.innerHTML = view()
@@ -595,6 +601,18 @@ function render(): void {
     if (next) {
       next.focus()
       if (selection && selection[0] !== null) next.setSelectionRange(selection[0], selection[1])
+    }
+  } else {
+    // A button that is disabled while busy cannot take focus: remember it and retry on a later render.
+    if (focusAct) pendingFocus = { act: focusAct, arg: focusArg }
+    else if (active && root.contains(active)) pendingFocus = null
+    if (pendingFocus) {
+      const { act, arg } = pendingFocus
+      const next = Array.from(root.querySelectorAll<HTMLElement>('[data-act]')).find(
+        (element) => element.dataset.act === act && (element.dataset.arg ?? '') === arg
+      )
+      next?.focus()
+      if (next && document.activeElement === next) pendingFocus = null
     }
   }
   if (focusAfter) {
@@ -797,6 +815,15 @@ document.addEventListener('keydown', (event) => {
 
 root.addEventListener('keydown', (event) => {
   const target = event.target as HTMLElement
+  if (target.getAttribute('role') === 'tab') {
+    const next = tabForKey<Tab>(['threads', 'context', 'memory'], ui.tab, event.key)
+    if (next) {
+      event.preventDefault()
+      actions.tab!(next, target)
+      document.getElementById(`tab-${next}`)?.focus()
+    }
+    return
+  }
   if (target.dataset.model === 'goal' && event.key === 'Enter') actions['save-goal']!('', target)
   if (target.dataset.model === 'task' && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) actions.coordinator!('', target)
   if (target.dataset.model === 'q' && event.key === 'Escape') {
