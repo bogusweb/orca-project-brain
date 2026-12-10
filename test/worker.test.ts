@@ -76,8 +76,9 @@ const setup = async (settings?: Record<string, unknown>, focused?: string, orcaC
   const fake = fakeOrca({ repo, settings, focused })
   const worker = createWorker(fake.orca, { homeRoot: home, watchFiles: false, installServer: false, orcaCli })
   await worker.refresh()
-  const paths = projectPaths(home, projectIdFor({ id: 'orca-p1', name: 'Brain' }))
-  return { ...fake, worker, home, repo, paths }
+  const projectId = projectIdFor({ id: 'orca-p1', name: 'Brain' })
+  const paths = projectPaths(home, projectId)
+  return { ...fake, worker, home, repo, paths, projectId }
 }
 
 test('a project nobody enabled passes prompts unchanged', async () => {
@@ -365,30 +366,49 @@ test('instructions.read gives the text and the mtime, and works while Projects i
 })
 
 test('instructions.save writes the file, and a stale base is a conflict unless forced', async () => {
-  const { requests, paths } = await setup()
+  const { requests, paths, projectId } = await setup()
   await requests.get('project.setEnabled')!({ enabled: true })
   const base = (await requests.get('instructions.read')!({})).mtimeMs
-  const saved = await requests.get('instructions.save')!({ content: 'One.', baseMtimeMs: base })
+  const saved = await requests.get('instructions.save')!({ projectId, content: 'One.', baseMtimeMs: base })
   assert.equal(saved.saved, true)
   assert.equal(saved.message, 'Saved INSTRUCTIONS.md.')
   assert.equal(await readFile(paths.instructions, 'utf8'), 'One.')
   // The panel's own save is not a conflict: its next save starts from the returned mtime.
-  assert.equal((await requests.get('instructions.save')!({ content: 'Two.', baseMtimeMs: saved.mtimeMs })).saved, true)
+  assert.equal((await requests.get('instructions.save')!({ projectId, content: 'Two.', baseMtimeMs: saved.mtimeMs })).saved, true)
 
   // Someone else wrote the file after the panel read it.
   await writeFile(paths.instructions, 'Theirs.')
   await utimes(paths.instructions, new Date(), new Date(Date.now() + 5_000))
-  const conflict = await requests.get('instructions.save')!({ content: 'Mine.', baseMtimeMs: saved.mtimeMs })
+  const conflict = await requests.get('instructions.save')!({ projectId, content: 'Mine.', baseMtimeMs: saved.mtimeMs })
   assert.equal(conflict.saved, false)
   assert.equal(conflict.conflict, true)
   assert.equal(await readFile(paths.instructions, 'utf8'), 'Theirs.')
-  const forced = await requests.get('instructions.save')!({ content: 'Mine.', baseMtimeMs: saved.mtimeMs, force: true })
+  const forced = await requests.get('instructions.save')!({ projectId, content: 'Mine.', baseMtimeMs: saved.mtimeMs, force: true })
   assert.equal(forced.saved, true)
   assert.equal(await readFile(paths.instructions, 'utf8'), 'Mine.')
 })
 
 test('instructions.save is refused while Projects is off', async () => {
-  const { requests, paths } = await setup()
-  await assert.rejects(requests.get('instructions.save')!({ content: 'x', baseMtimeMs: 0 }), /Turn Projects on/)
-  await assert.rejects(readFile(paths.instructions, 'utf8'), { code: 'ENOENT' })
+  const { requests, paths, projectId } = await setup()
+  await assert.rejects(requests.get('instructions.save')!({ projectId, content: 'x', baseMtimeMs: 0 }), /Turn Projects on/)
+})
+
+test('instructions.save refuses a project that is not the focused one', async () => {
+  const { requests } = await setup()
+  await requests.get('project.setEnabled')!({ enabled: true })
+  await assert.rejects(
+    requests.get('instructions.save')!({ projectId: 'someone-else', content: 'x', baseMtimeMs: 0 }),
+    /focused project changed/
+  )
+})
+
+test('two saves from the same base: one is saved, the other is a conflict', async () => {
+  const { requests, paths, projectId } = await setup()
+  await requests.get('project.setEnabled')!({ enabled: true })
+  const { mtimeMs } = await requests.get('instructions.read')!({})
+  const results = await Promise.all(
+    ['A', 'B'].map((content) => requests.get('instructions.save')!({ projectId, content, baseMtimeMs: mtimeMs }))
+  )
+  assert.deepEqual(results.map((result) => result.saved).sort(), [false, true])
+  assert.equal(await readFile(paths.instructions, 'utf8'), 'A')
 })

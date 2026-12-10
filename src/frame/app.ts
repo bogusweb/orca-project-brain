@@ -84,10 +84,12 @@ const ui = {
   agent: '',
   note: null as Note | null,
   /** INSTRUCTIONS.md as last read from disk; refreshed whenever the project reloads. */
-  instructions: null as { content: string; mtimeMs: number } | null,
+  instructions: null as { projectId: string; content: string; mtimeMs: number } | null,
   /** The open view or editor of INSTRUCTIONS.md. The draft lives here, so a render never loses it. */
   editor: null as {
     mode: 'view' | 'edit'
+    /** The project the text belongs to: a save for another focused project is refused. */
+    projectId: string
     draft: string
     /** The text the draft started from; the draft is unsaved while it differs. */
     orig: string
@@ -173,17 +175,22 @@ async function loadProject(): Promise<void> {
 // ponytail: one slot, so a dirty draft survives a trip to one other workspace; a second draft replaces it.
 let draftStash: { projectId: string; editor: NonNullable<typeof ui.editor> } | null = null
 
+// A newer read supersedes an older one still in flight (the focused project may have changed between them).
+let instructionsTicket = 0
 async function loadInstructions(): Promise<void> {
+  const ticket = ++instructionsTicket
   try {
-    ui.instructions = (await request('instructions.read', {})) as { content: string; mtimeMs: number }
+    const read = (await request('instructions.read', {})) as { projectId: string; content: string; mtimeMs: number }
+    if (ticket !== instructionsTicket) return
+    ui.instructions = read
     // Back in the project whose dirty draft a workspace change set aside: pick it up again.
-    if (!ui.editor && draftStash && draftStash.projectId === ui.panel?.project?.projectId) {
+    if (!ui.editor && draftStash && draftStash.projectId === read.projectId) {
       ui.editor = draftStash.editor
       draftStash = null
     }
     // A draft is never touched by a change on disk; the person is told instead.
     // While a save is in flight the change is our own write; the save itself reports a real conflict.
-    if (ui.editor?.mode === 'edit' && !ui.busy && ui.instructions.mtimeMs !== ui.editor.base) ui.editor.conflict = true
+    if (ui.editor?.mode === 'edit' && !ui.busy && ui.editor.projectId === read.projectId && read.mtimeMs !== ui.editor.base) ui.editor.conflict = true
   } catch {
     // Keep the last text; the Setup counter still comes from project.state.
   }
@@ -507,27 +514,28 @@ const noInstructions = (off: boolean): string =>
 
 function instructionsBody(project: ProjectView): string {
   const off = !project.enabled
-  const file = ui.instructions
+  const file = ui.instructions?.projectId === project.projectId ? ui.instructions : null
   const text = file ? stripComments(file.content) : ''
   const empty = file ? !instructionsText(file.content) : false
   return `${usageBar(project.instructionsLength)}
-    ${
-      !file
-        ? ''
-        : empty
-          ? noInstructions(off)
-          : `<div class="md peek" inert aria-hidden="true">${renderMarkdown(text)}</div>
-       <div class="row between"><div class="row"><button class="btn" data-act="view-instructions">View</button>
-           <button class="btn quiet" data-act="edit-instructions" ${ui.busy || off ? 'disabled' : ''}>Edit</button></div>
-         <button class="link-btn" data-act="open-instructions" title="${attr(project.instructionsPath)}" ${ui.busy || off ? 'disabled' : ''}>Open in editor ${icons.external()}</button></div>`
-    }
+    ${!file ? '' : empty ? noInstructions(off) : `<div class="md peek" inert aria-hidden="true">${renderMarkdown(text)}</div>`}
+    <div class="row between"><div class="row">${
+      file && !empty
+        ? `<button class="btn" data-act="view-instructions">View</button>
+           <button class="btn quiet" data-act="edit-instructions" ${ui.busy || off ? 'disabled' : ''}>Edit</button>`
+        : ''
+    }</div>
+      <button class="link-btn" data-act="open-instructions" title="${attr(project.instructionsPath)}" ${ui.busy || off ? 'disabled' : ''}>Open in editor ${icons.external()}</button></div>
     <span class="note-text">Every agent gets INSTRUCTIONS.md with its first prompt.</span>`
 }
+
+/** What agents get is the file without hint comments and heading, so that is what the limit cuts. */
+const truncated = (editor: NonNullable<typeof ui.editor>): boolean => instructionsText(editor.draft).length > INSTRUCTIONS_LIMIT
 
 /** Counter, bar and Unsaved: redrawn in place on every keystroke. */
 function editorMeta(editor: NonNullable<typeof ui.editor>): string {
   const length = editor.draft.length
-  const over = length > INSTRUCTIONS_LIMIT
+  const over = truncated(editor)
   return `${usageBar(length)}
     <div class="row between"><span class="mono unsaved">${editor.draft !== editor.orig ? 'Unsaved' : ''}</span>
       <span class="mono ${over ? '' : 'muted'}" ${over ? 'style="color:var(--waiting-text)"' : ''}>${counter(length)}</span></div>`
@@ -535,11 +543,11 @@ function editorMeta(editor: NonNullable<typeof ui.editor>): string {
 
 /** Which warnings show; the live region is rewritten only when this changes. */
 const warningKey = (editor: NonNullable<typeof ui.editor>): string =>
-  `${editor.draft.length > INSTRUCTIONS_LIMIT ? 'over' : ''}${editor.conflict ? 'conflict' : ''}`
+  `${truncated(editor) ? 'over' : ''}${editor.conflict ? 'conflict' : ''}`
 
 function editorWarnings(editor: NonNullable<typeof ui.editor>): string {
   return `${
-    editor.draft.length > INSTRUCTIONS_LIMIT
+    truncated(editor)
       ? '<div class="status warn"><span>Agents get the first 16,000 characters with the prompt and a pointer to the rest.</span></div>'
       : ''
   }${
@@ -566,7 +574,7 @@ function instructionsView(project: ProjectView, editor: NonNullable<typeof ui.ed
       }
       <div class="col" id="ins-meta">${editorMeta(editor)}</div>
       <div class="col" id="ins-warn" role="status" data-key="${warningKey(editor)}">${editorWarnings(editor)}</div>
-      <textarea class="editor" id="instructions-editor" data-model="ins" aria-label="INSTRUCTIONS.md" spellcheck="false">\n${esc(editor.draft)}</textarea>
+      <textarea class="editor" id="instructions-editor" data-model="ins" aria-label="INSTRUCTIONS.md" spellcheck="false" ${ui.busy ? 'readonly' : ''}>\n${esc(editor.draft)}</textarea>
     </div>`
   }
   const file = ui.instructions
@@ -751,6 +759,8 @@ function render(): void {
       live = liveParent
       target = targetParent
     }
+    // The kept node does not take the fresh one's attributes: no typing while a save runs, it would be lost.
+    editing.readOnly = ui.busy
     // Reload from disk then Drop sets a different draft: the text follows it (and the caret cannot be kept).
     if (editing.value !== ui.editor!.draft) {
       editing.value = ui.editor!.draft
@@ -880,7 +890,7 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
   'open-instructions': () => void run(() => request('instructions.open', {})),
   'view-instructions': () => {
     const text = ui.instructions?.content ?? ''
-    ui.editor = { mode: 'view', draft: text, orig: text, base: ui.instructions?.mtimeMs ?? 0, conflict: false, pending: null }
+    ui.editor = { mode: 'view', projectId: ui.instructions?.projectId ?? '', draft: text, orig: text, base: ui.instructions?.mtimeMs ?? 0, conflict: false, pending: null }
     focusAfter = '[data-act="close-instructions"]'
     render()
   },
@@ -891,7 +901,7 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
   },
   'edit-instructions': () => {
     const text = ui.instructions?.content ?? ''
-    ui.editor = { mode: 'edit', draft: text, orig: text, base: ui.instructions?.mtimeMs ?? 0, conflict: false, pending: null }
+    ui.editor = { mode: 'edit', projectId: ui.instructions?.projectId ?? '', draft: text, orig: text, base: ui.instructions?.mtimeMs ?? 0, conflict: false, pending: null }
     focusAfter = '#instructions-editor'
     render()
   },
@@ -924,7 +934,7 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
     const editor = ui.editor
     if (editor?.mode !== 'edit' || instructionsSaveDisabled(editor, !ui.panel?.project?.enabled)) return
     void run(async () => {
-      const result = await request('instructions.save', { content: editor.draft, baseMtimeMs: editor.base, force: editor.conflict })
+      const result = await request('instructions.save', { projectId: editor.projectId, content: editor.draft, baseMtimeMs: editor.base, force: editor.conflict })
       if (!result.saved) {
         // Changed on disk: the draft stays, the warning offers Reload or Save to overwrite.
         editor.conflict = true
@@ -1104,7 +1114,16 @@ orca.plugin.on('overview.changed', (next) => {
   render()
 })
 // Fires once on subscribe with the current workspace, then on every focus change.
-orca.on('workspace.changed', () => {
+let lastWorkspaceId: string | null | undefined
+orca.on('workspace.changed', (event) => {
+  // Also fires when a terminal opens, closes or is renamed: then only refresh, keep drafts and views.
+  const workspaceId = event?.context?.workspaceId ?? null
+  if (workspaceId === lastWorkspaceId) {
+    void loadProject()
+    void loadOverview()
+    return
+  }
+  lastWorkspaceId = workspaceId
   const projectId = ui.panel?.project?.projectId
   if (projectId && ui.editor?.mode === 'edit' && ui.editor.draft !== ui.editor.orig) {
     draftStash = { projectId, editor: { ...ui.editor, pending: null } }

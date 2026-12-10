@@ -729,20 +729,30 @@ export const createWorker = (orca: OrcaWorkerApi, options: WorkerOptions = {}): 
     const path = projectPaths(homeRoot, project.projectId).instructions
     // The mtime first: a write in between then looks like a conflict, never a silent overwrite.
     const mtimeMs = await instructionsMtime(path)
-    return { content: (await readTextOrNull(path)) ?? '', mtimeMs }
+    return { projectId: project.projectId, content: (await readTextOrNull(path)) ?? '', mtimeMs }
   }) as never)
-  orca.panels?.handle?.('instructions.save' as never, (async (input: { content: string; baseMtimeMs: number; force?: boolean }) => {
+  // Saves to one file run one after the other, so the second one checks the mtime the first one wrote.
+  const saveQueue = new Map<string, Promise<unknown>>()
+  orca.panels?.handle?.('instructions.save' as never, (async (input: { projectId: string; content: string; baseMtimeMs: number; force?: boolean }) => {
     const project = await activeProject()
     if (typeof project === 'string') throw new Error(project)
+    if (input?.projectId !== project.projectId) throw new Error('The focused project changed; reopen the editor.')
     if (!project.config.enabled) throw new Error(`Turn Projects on in ${project.name} first.`)
-    if (typeof input?.content !== 'string') throw new Error('Nothing to save.')
+    if (typeof input.content !== 'string') throw new Error('Nothing to save.')
     const path = projectPaths(homeRoot, project.projectId).instructions
-    const current = await instructionsMtime(path)
-    if (!input.force && current !== input.baseMtimeMs) return { saved: false, conflict: true, mtimeMs: current }
-    await mkdir(dirname(path), { recursive: true })
-    await writeTextAtomic(path, input.content)
+    const save = async (): Promise<{ saved: false; conflict: true; mtimeMs: number } | { saved: true; mtimeMs: number }> => {
+      const current = await instructionsMtime(path)
+      if (!input.force && current !== input.baseMtimeMs) return { saved: false, conflict: true, mtimeMs: current }
+      await mkdir(dirname(path), { recursive: true })
+      await writeTextAtomic(path, input.content)
+      return { saved: true, mtimeMs: await instructionsMtime(path) }
+    }
+    const queued = (saveQueue.get(path) ?? Promise.resolve()).then(save, save)
+    saveQueue.set(path, queued.catch(() => undefined))
+    const result = await queued
+    if (!result.saved) return result
     await refresh()
-    return { saved: true, mtimeMs: await instructionsMtime(path), message: 'Saved INSTRUCTIONS.md.' }
+    return { ...result, message: 'Saved INSTRUCTIONS.md.' }
   }) as never)
 
   orca.panels?.handle?.('project.import' as never, (async ({ id }: { id: string }) => ({

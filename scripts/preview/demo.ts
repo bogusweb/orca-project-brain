@@ -120,7 +120,7 @@ const project: PanelState = {
 const requests = {
   'coordinator.agents': { agents: [{ id: 'claude', name: 'Claude Code', default: true }, { id: 'codex', name: 'Codex', default: false }], selected: 'claude' },
   'project.state': project,
-  'instructions.read': { content: INSTRUCTIONS, mtimeMs: now - 2 * 3_600_000 },
+  'instructions.read': { projectId: 'storefront', content: INSTRUCTIONS, mtimeMs: now - 2 * 3_600_000 },
   'overview.get': {
     kind: 'project' as const,
     projectName: 'storefront',
@@ -197,7 +197,7 @@ export const scenarios: Record<string, Scenario> = {
   },
   // Over the limit, and the file changed on disk (the second read has a newer mtime).
   instructionsWarnings: {
-    requests: { ...requests, 'instructions.read#2': { content: INSTRUCTIONS, mtimeMs: now } },
+    requests: { ...requests, 'instructions.read#2': { projectId: 'storefront', content: INSTRUCTIONS, mtimeMs: now } },
     storage: { tab: 'setup' },
     steps: ['[data-act="edit-instructions"]', { type: `\n${'Keep every answer short. '.repeat(700)}` }, { emit: 'project.changed' }]
   },
@@ -210,7 +210,7 @@ export const scenarios: Record<string, Scenario> = {
     requests: {
       ...requests,
       'project.state': { project: { ...project.project!, instructionsLength: TEMPLATE.length } },
-      'instructions.read': { content: TEMPLATE, mtimeMs: now - 2 * 3_600_000 }
+      'instructions.read': { projectId: 'storefront', content: TEMPLATE, mtimeMs: now - 2 * 3_600_000 }
     },
     storage: { tab: 'setup' }
   },
