@@ -155,7 +155,7 @@ export const scenarios: Record<string, Scenario> = {
   single: { requests: single, storage: { expanded: 'main', extra: 'bot' } },
   threads: { requests },
   details: { requests, storage: { expanded: 'dark' } },
-  context: { requests, storage: { tab: 'context' } },
+  setup: { requests, storage: { tab: 'setup' } },
   memory: { requests, storage: { tab: 'memory' } },
   note: { requests: { ...requests, 'memory.read': { ...project.project!.notes[0]!, content: NOTE } }, storage: { tab: 'memory' } },
   bot: { requests, storage: { extra: 'bot' } },

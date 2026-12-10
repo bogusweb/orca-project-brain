@@ -98,9 +98,10 @@ svg { flex: none; display: block; }
 
 /* Tabs */
 .tabs { display: flex; gap: 16px; font-size: 12px; border-bottom: 1px solid var(--line); }
-.tabs button { background: none; border: 0; padding: 0 0 7px; color: var(--muted); border-bottom: 1.5px solid transparent; margin-bottom: -1px; }
+.tabs button { background: none; border: 0; padding: 0 0 7px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs .count { font: 10.5px var(--mono); color: var(--muted); margin-left: 2px; }
 .tabs button:hover { color: var(--text); }
-.tabs button[aria-selected='true'] { color: var(--strong); font-weight: 500; border-bottom-color: var(--text); }
+.tabs button[aria-selected='true'] { color: var(--strong); font-weight: 500; border-bottom-color: var(--working); }
 
 /* Progress strip */
 .bar { display: flex; gap: 2px; height: 7px; }
@@ -149,15 +150,20 @@ button.gh:hover .label { color: var(--strong); }
 .agent .what { color: var(--muted); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pr-link { font-size: 11.5px; color: var(--link); display: inline-flex; align-self: flex-start; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 a:focus-visible, .link:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
-.gh:focus-visible .label, .extra:focus-visible .ti, .trow:focus-visible .ti, .tabs button:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.gh:focus-visible .label, .trow:focus-visible .ti, .tabs button:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 .pr-link:hover { color: var(--link); text-decoration: underline; }
-.extras { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 2px; }
-.extra, .trow { background: none; border: 0; width: 100%; text-align: left; color: inherit; }
+.trow { background: none; border: 0; width: 100%; text-align: left; color: inherit; }
 .trow:hover .ti { color: var(--strong); }
 /* Too narrow for a branch to say anything: leave it to the row's tooltip. */
 @container (max-width: 308px) { .trow .br { display: none; } .trow .ti { flex: 1 1 auto; } }
-.extra:hover .ti { color: var(--strong); }
-.extra-body { padding: 4px 0 10px 22px; display: flex; flex-direction: column; gap: 8px; }
+.actions { display: flex; flex-direction: column; gap: 8px; }
+.actions .row { flex-wrap: wrap; }
+.btn.quiet.on { color: var(--strong); border-color: var(--focus); }
+.extra-body { padding: 2px 0 6px; display: flex; flex-direction: column; gap: 8px; }
+.unsaved { color: var(--waiting-text); }
+.save { height: 20px; padding: 0 8px; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--link); font-size: 11.5px; flex: none; }
+.link-btn:hover { text-decoration: underline; }
 .legend { font: 11px var(--mono); color: var(--muted); }
 .note-text { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 

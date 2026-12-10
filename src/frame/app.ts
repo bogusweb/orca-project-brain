@@ -13,7 +13,7 @@ import { tabForKey } from './tab-keys.ts'
 
 type ProjectSnapshot = Extract<OverviewSnapshot, { kind: 'project' }>
 type Note = NoteSummary & { content: string }
-type Tab = 'threads' | 'context' | 'memory'
+type Tab = 'threads' | 'setup' | 'memory'
 type Extra = 'bot' | 'coordinator' | null
 
 const INSTRUCTIONS_LIMIT = 16_000
@@ -66,7 +66,8 @@ const ui = {
   overviewLoading: false,
   status: null as { tone: 'success' | 'danger'; text: string } | null,
   busy: false,
-  tab: saved<Tab>('tab', 'threads'),
+  // 'context' was this tab's name before it became Setup.
+  tab: ((tab) => (tab === ('context' as string) ? 'setup' : tab))(saved<Tab>('tab', 'threads')),
   query: '',
   noteQuery: '',
   confirmDelete: false,
@@ -246,10 +247,11 @@ function importCard(project: ProjectView): string {
   </div>`
 }
 
-function tabs(): string {
-  const tab = (id: Tab, label: string) =>
-    `<button role="tab" id="tab-${id}" ${ui.tab === id ? `aria-controls="panel-${id}" ` : ''}tabindex="${ui.tab === id ? 0 : -1}" data-act="tab" data-arg="${id}" aria-selected="${ui.tab === id}">${label}</button>`
-  return `<div class="tabs" role="tablist">${tab('threads', 'Threads')}${tab('context', 'Context')}${tab('memory', 'Memory')}</div>`
+function tabs(project: ProjectView): string {
+  const tab = (id: Tab, label: string, count?: number) =>
+    `<button role="tab" id="tab-${id}" ${ui.tab === id ? `aria-controls="panel-${id}" ` : ''}tabindex="${ui.tab === id ? 0 : -1}" data-act="tab" data-arg="${id}" aria-selected="${ui.tab === id}">${label}${count ? ` <span class="count">${count}</span>` : ''}</button>`
+  const threads = ui.overview?.kind === 'project' ? ui.overview.groups.reduce((sum, group) => sum + group.threads.length, 0) : 0
+  return `<div class="tabs" role="tablist">${tab('threads', 'Threads', threads)}${tab('setup', 'Setup')}${tab('memory', 'Memory', project.notes.length)}</div>`
 }
 
 /** The short word at the end of a row, so no one has to decode a letter. */
@@ -390,12 +392,16 @@ function threadsView(): string {
     ${body}`
 }
 
-function extraRow(id: Exclude<Extra, null>, icon: string, title: string, meta: string, body: () => string): string {
-  const open = ui.extra === id
-  return `<div>
-    <button class="extra r flush" data-act="extra" data-arg="${id}" aria-expanded="${open}"><span class="chev">${open ? icons.chevronDown() : icons.chevronRight()}</span>${icon}<span class="ti">${esc(title)}</span>
-      <span class="br">${esc(meta)}</span></button>
-    ${open ? `<div class="extra-body">${body()}</div>` : ''}
+/** Two compact buttons above the thread list; the one pressed opens its form right under the bar. */
+function actionBar(project: ProjectView): string {
+  const button = (id: Exclude<Extra, null>, icon: string, label: string, title: string) =>
+    `<button class="btn quiet${ui.extra === id ? ' on' : ''}" data-act="extra" data-arg="${id}" aria-expanded="${ui.extra === id}" title="${attr(title)}">${icon}${label}</button>`
+  const bot = project.bot
+  return `<div class="actions"><div class="row">
+      ${button('bot', icons.bot(), 'Project bot', bot ? bot.name : 'Coordinates from chat, Slack and GitHub')}
+      ${button('coordinator', icons.play(), 'Start a coordinator', `${project.coordinatorAgent} plans and hands out tasks`)}
+    </div>
+    ${ui.extra ? `<div class="extra-body">${ui.extra === 'bot' ? botBody(project) : coordinatorBody(project)}</div>` : ''}
   </div>`
 }
 
@@ -442,12 +448,7 @@ function coordinatorBody(project: ProjectView): string {
 function threadsTab(project: ProjectView): string {
   const current = ui.overview
   const updated = current?.kind === 'project' ? `updated ${ago(current.updatedAt)} · ` : ''
-  const bot = project.bot
-  return `${threadsView()}
-    <div class="extras">
-      ${extraRow('bot', icons.bot(), 'Project bot', bot ? `${bot.name}` : 'coordinates from chat, Slack, GitHub', () => botBody(project))}
-      ${extraRow('coordinator', icons.play(), 'Start a coordinator', `${project.coordinatorAgent} plans and hands out tasks`, () => coordinatorBody(project))}
-    </div>
+  return `${actionBar(project)}${threadsView()}
     <span class="legend">${updated}review = open PR · merging = approved or auto-merge</span>`
 }
 
@@ -456,30 +457,33 @@ function section(title: string, color: string, meta: string, body: string): stri
     <div class="body">${body}</div></div>`
 }
 
-function contextTab(project: ProjectView): string {
+function setupTab(project: ProjectView): string {
   const draft = ui.goalDraft ?? project.goal
   const dirty = ui.goalDraft !== null && ui.goalDraft !== project.goal
   const used = Math.min(100, Math.round((project.instructionsLength / INSTRUCTIONS_LIMIT) * 100))
   const tone = used > 90 ? 'var(--waiting)' : 'var(--working)'
   const help = ui.importHelp
+  const off = !project.enabled
   return `<div>
     ${section(
       'Goal',
       'var(--working)',
       'every agent reads it first',
-      `<div class="field"><input id="goal" data-model="goal" value="${attr(draft)}" maxlength="280" placeholder="One sentence every agent reads first" aria-label="Project goal">
-        <button class="icon-btn" data-act="save-goal" aria-label="Save goal" ${dirty && !ui.busy ? `style="color:var(--working)"` : 'disabled'}>${icons.check()}</button></div>`
+      `<div class="field"><input id="goal" data-model="goal" value="${attr(draft)}" maxlength="280" placeholder="One sentence every agent reads first" aria-label="Project goal" ${off ? 'disabled' : ''}>
+        <button class="btn quiet save" data-act="save-goal" ${dirty && !ui.busy ? '' : 'disabled'}>Save</button></div>
+       ${dirty ? '<span class="mono unsaved">Unsaved · Enter to save</span>' : ''}`
     )}
     ${section(
       'Instructions',
       tone,
       `${project.instructionsLength.toLocaleString('en')} / 16,000 · ${used}%`,
       `<div class="bar thin"><span style="width:${used}%;background:${tone}"></span><span class="rest"></span></div>
-       <span class="mono dim trunc" title="${attr(project.instructionsPath)}">${esc(shortPath(project.instructionsPath))}</span>
+       <div class="row between"><span class="mono dim trunc" title="${attr(project.instructionsPath)}">${esc(shortPath(project.instructionsPath))}</span>
+         <button class="btn quiet" data-act="open-instructions" ${ui.busy || off ? 'disabled' : ''}>${icons.external()}Open</button></div>
        <span class="note-text">Every agent gets INSTRUCTIONS.md with its first prompt.</span>`
     )}
     ${section(
-      'Context for agents',
+      'Add to agents',
       project.enabled ? 'var(--ready)' : 'var(--idle)',
       ENABLED_BY[project.enabledBy],
       `<div class="row between"><span style="font-size:12px">Add to agents in this project</span>
@@ -491,28 +495,32 @@ function contextTab(project: ProjectView): string {
       '',
       `<span class="mono dim trunc" title="${attr(project.homePath)}">${esc(shortPath(project.homePath))}</span>`
     )}
-    <div class="sec">
-      <button class="gh" data-act="import-help" aria-expanded="${help}"><span class="chev">${help ? icons.chevronDown() : icons.chevronRight()}</span>${square('var(--resolved)')}<span class="label">Import</span><span class="n">a project brain from a bundle</span></button>
-      ${
-        help
-          ? `<div class="body"><span class="note-text">Put a bundle (a .zip or a folder with bundle.json) in <span class="mono">${esc(shortPath(project.inboxPath))}</span>. It shows up above the tabs; nothing is imported until you press Import.</span>
-             <div class="row between"><span class="cap">Prompt for Claude</span><button class="btn quiet" data-act="copy-prompt">${icons.copy()}${ui.copied ? 'Copied' : 'Copy'}</button></div>
-             <pre>${esc(BUNDLE_PROMPT)}</pre></div>`
-          : ''
-      }
-    </div>
+    ${section(
+      'Import',
+      'var(--resolved)',
+      'a project brain from a bundle',
+      `<div class="row between"><span class="note-text">Bring a project over from a bundle.</span>
+        <button class="link-btn" data-act="import-help" aria-expanded="${help}">How to import</button></div>
+       ${
+         help
+           ? `<span class="note-text">Put a bundle (a .zip or a folder with bundle.json) in <span class="mono">${esc(shortPath(project.inboxPath))}</span>. It shows up above the tabs; nothing is imported until you press Import.</span>
+              <div class="row between"><span class="cap">Prompt for Claude</span><button class="btn quiet" data-act="copy-prompt">${icons.copy()}${ui.copied ? 'Copied' : 'Copy'}</button></div>
+              <pre>${esc(BUNDLE_PROMPT)}</pre>`
+           : ''
+       }`
+    )}
   </div>`
 }
 
-function noteView(note: Note): string {
+function noteView(note: Note, readOnly: boolean): string {
   const updated = Date.parse(note.updated)
   return `<div class="col">
     <div class="row"><button class="icon-btn" data-act="close-note" aria-label="All notes">${icons.back()}</button>${square('var(--working)')}
       <span class="grow trunc" style="font-weight:600;color:var(--strong)">${esc(note.title)}</span>
-      ${ui.confirmDelete ? '' : `<button class="btn danger" data-act="ask-delete" ${ui.busy ? 'disabled' : ''} aria-label="Delete note">${icons.trash()}</button>`}</div>
+      ${ui.confirmDelete ? '' : `<button class="btn danger" data-act="ask-delete" ${ui.busy || readOnly ? 'disabled' : ''} aria-label="Delete note">${icons.trash()}</button>`}</div>
     ${
       ui.confirmDelete
-        ? `<div class="row" style="padding-left:22px"><span class="mono muted" role="status">Delete this note?</span><button class="btn danger" data-act="delete-note" data-arg="${attr(note.name)}" aria-label="Yes, delete note" ${ui.busy ? 'disabled' : ''}>Yes</button><button class="btn quiet" data-act="cancel-delete">No</button></div>`
+        ? `<div class="row" style="padding-left:22px"><span class="mono muted" role="status">Delete this note?</span><button class="btn danger" data-act="delete-note" data-arg="${attr(note.name)}" aria-label="Yes, delete note" ${ui.busy || readOnly ? 'disabled' : ''}>Yes</button><button class="btn quiet" data-act="cancel-delete">No</button></div>`
         : ''
     }
     <span class="mono muted" style="padding-left:22px">${esc(note.description)}${Number.isFinite(updated) ? ` · updated ${ago(updated)}` : ''}</span>
@@ -529,7 +537,7 @@ function noteRow(note: NoteSummary): string {
 }
 
 function memoryTab(project: ProjectView): string {
-  if (ui.note) return noteView(ui.note)
+  if (ui.note) return noteView(ui.note, !project.enabled)
   if (project.notes.length === 0) {
     return `<div class="card dashed"><span class="title" style="font-weight:500">No memory yet</span>
       <span class="text">Agents save what a later session needs. Notes show up here.</span></div>`
@@ -573,9 +581,10 @@ function view(): string {
       <span class="text">${esc(state.reason ?? 'Open a workspace to see its project.')}</span></div>${footer()}</div>`
   }
   const project = state.project
-  const content = !project.enabled
-    ? turnOn(project)
-    : `${tabs()}<div role="tabpanel" id="panel-${ui.tab}" aria-labelledby="tab-${ui.tab}">${ui.tab === 'threads' ? threadsTab(project) : ui.tab === 'context' ? contextTab(project) : memoryTab(project)}</div>`
+  // Off: the tabs stay, Threads holds the Turn on card, Setup and Memory are read-only.
+  const content = `${tabs(project)}<div role="tabpanel" id="panel-${ui.tab}" aria-labelledby="tab-${ui.tab}">${
+    ui.tab === 'threads' ? (project.enabled ? threadsTab(project) : turnOn(project)) : ui.tab === 'setup' ? setupTab(project) : memoryTab(project)
+  }</div>`
   return `<div class="panel">${header(project)}${statusLine()}${importCard(project)}${content}${footer()}</div>`
 }
 
@@ -696,6 +705,7 @@ const actions: Record<string, (arg: string, element: HTMLElement) => void> = {
       ui.goalDraft = null
       return result
     }),
+  'open-instructions': () => void run(() => request('instructions.open', {})),
   'import-help': () => {
     ui.importHelp = !ui.importHelp
     render()
@@ -816,7 +826,7 @@ document.addEventListener('keydown', (event) => {
 root.addEventListener('keydown', (event) => {
   const target = event.target as HTMLElement
   if (target.getAttribute('role') === 'tab') {
-    const next = tabForKey<Tab>(['threads', 'context', 'memory'], ui.tab, event.key)
+    const next = tabForKey<Tab>(['threads', 'setup', 'memory'], ui.tab, event.key)
     if (next) {
       event.preventDefault()
       actions.tab!(next, target)
